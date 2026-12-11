@@ -12,6 +12,9 @@ tests
 node_modules
 vendor
 public/build
+public/css/filament
+public/fonts/filament
+public/js/filament
 public/hot
 bootstrap/cache/*.php
 storage/logs/*

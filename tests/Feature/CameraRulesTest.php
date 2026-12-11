@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\Camera;
 use App\Models\User;
-use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -193,9 +192,14 @@ class CameraRulesTest extends TestCase
 
         $this->actingAs(User::factory()->create());
 
-        $this->expectException(ModelNotFoundException::class);
-
         Livewire::test('pages::cameras.rules', ['camera' => $camera])
-            ->call('startEditing', $otherRule->id);
+            ->call('startEditing', $otherRule->id)
+            ->assertNotFound();
+
+        $this->assertDatabaseHas('camera_rules', [
+            'id' => $otherRule->id,
+            'camera_id' => $otherCamera->id,
+            'title' => 'Обнаружен транспорт',
+        ]);
     }
 }

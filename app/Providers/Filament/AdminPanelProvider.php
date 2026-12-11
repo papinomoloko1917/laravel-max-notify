@@ -1,0 +1,64 @@
+<?php
+
+namespace App\Providers\Filament;
+
+use App\Filament\Pages\Dashboard;
+use App\Filament\Resources\Cameras\CameraResource;
+use App\Filament\Resources\Clients\ClientResource;
+use App\Http\Middleware\SetAdminLocale;
+use Filament\Actions\Action;
+use Filament\Http\Middleware\Authenticate;
+use Filament\Http\Middleware\AuthenticateSession;
+use Filament\Http\Middleware\DisableBladeIconComponents;
+use Filament\Http\Middleware\DispatchServingFilamentEvent;
+use Filament\Navigation\NavigationItem;
+use Filament\Panel;
+use Filament\PanelProvider;
+use Filament\Support\Icons\Heroicon;
+use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
+use Illuminate\Cookie\Middleware\EncryptCookies;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Session\Middleware\StartSession;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
+
+class AdminPanelProvider extends PanelProvider
+{
+    public function panel(Panel $panel): Panel
+    {
+        return $panel
+            ->default()
+            ->id('admin')
+            ->path('admin')
+            ->brandName('MAX Notify')
+            ->authGuard('web')
+            ->userMenuItems([
+                'profile' => fn (Action $action): Action => $action->url(fn (): string => route('profile.edit')),
+                'logout' => fn (Action $action): Action => $action->url(fn (): string => route('logout')),
+            ])
+            ->databaseTransactions()
+            ->resources([CameraResource::class, ClientResource::class])
+            ->pages([Dashboard::class])
+            ->navigationItems([
+                NavigationItem::make('Журнал событий')
+                    ->icon(Heroicon::OutlinedClipboardDocumentList)
+                    ->url(fn (): string => route('events.index')),
+                NavigationItem::make('Настройки MAX')
+                    ->icon(Heroicon::OutlinedChatBubbleLeftRight)
+                    ->url(fn (): string => route('max-bot.edit')),
+            ])
+            ->middleware([
+                EncryptCookies::class,
+                AddQueuedCookiesToResponse::class,
+                StartSession::class,
+                ShareErrorsFromSession::class,
+                PreventRequestForgery::class,
+                AuthenticateSession::class,
+                SubstituteBindings::class,
+                SetAdminLocale::class,
+                DisableBladeIconComponents::class,
+                DispatchServingFilamentEvent::class,
+            ])
+            ->authMiddleware([Authenticate::class], isPersistent: true);
+    }
+}
