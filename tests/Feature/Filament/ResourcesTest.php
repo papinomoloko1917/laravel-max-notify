@@ -7,6 +7,7 @@ use App\Filament\Resources\Clients\Pages\EditClient;
 use App\Models\Camera;
 use App\Models\CameraEvent;
 use App\Models\Client;
+use App\Models\DahuaDevice;
 use App\Models\MaxBotSetting;
 use App\Models\User;
 use Filament\Facades\Filament;
@@ -39,15 +40,17 @@ test('the dashboard shows Russian labels, existing sections and only the five la
 });
 
 test('a camera can be created with its assigned clients and encrypted credentials', function () {
+    $device = DahuaDevice::factory()->create([
+        'snapshot_base_url' => 'http://nvr.test',
+        'snapshot_password' => 'test-digest-secret',
+    ]);
     $client = Client::factory()->create();
 
     Livewire::test(CreateCamera::class)
         ->fillForm([
             'name' => 'Камера входа',
             'channel' => 3,
-            'snapshot_base_url' => 'http://nvr.test/',
-            'snapshot_username' => 'snapshot-user',
-            'snapshot_password' => 'test-digest-secret',
+            'dahua_device_id' => $device->id,
             'webhook_username' => 'test-webhook-user',
             'webhook_password' => 'test-basic-secret',
             'clients' => [$client->id],
@@ -58,7 +61,8 @@ test('a camera can be created with its assigned clients and encrypted credential
 
     $camera = Camera::query()->where('name', 'Камера входа')->firstOrFail();
 
-    expect($camera->snapshot_base_url)->toBe('http://nvr.test')
+    expect($camera->dahuaDevice->is($device))->toBeTrue()
+        ->and($camera->snapshot_base_url)->toBe('http://nvr.test')
         ->and($camera->snapshot_password)->toBe('test-digest-secret')
         ->and($camera->getRawOriginal('snapshot_password'))->not->toBe('test-digest-secret')
         ->and(Hash::check('test-basic-secret', $camera->webhook_password))->toBeTrue()
@@ -71,29 +75,28 @@ test('a camera can be created with its assigned clients and encrypted credential
         ->assertSee(route('cameras.rules', $camera));
 });
 
-test('camera validation keeps origin scoped channels and matching webhook credentials', function () {
-    Camera::factory()->create([
-        'channel' => 3,
-        'snapshot_base_url' => 'http://nvr.test',
-    ]);
+test('camera validation keeps device scoped channels and matching webhook credentials', function () {
+    $device = DahuaDevice::factory()->create();
+    $other = DahuaDevice::factory()->create();
+    Camera::factory()->for($device)->create(['channel' => 3]);
 
     $component = Livewire::test(CreateCamera::class)
         ->fillForm([
             'name' => 'Вторая камера',
             'channel' => 3,
-            'snapshot_base_url' => 'http://nvr.test/',
-            'snapshot_username' => 'snapshot-user',
-            'snapshot_password' => 'test-digest-secret',
+            'dahua_device_id' => $device->id,
             'webhook_username' => 'test-webhook-user',
         ])
         ->call('create')
-        ->assertHasFormErrors(['channel' => 'unique', 'webhook_password' => 'required']);
+        ->assertHasFormErrors(['webhook_password' => 'required']);
 
     $component
-        ->fillForm([
-            'snapshot_base_url' => 'http://other-nvr.test',
-            'webhook_username' => null,
-        ])
+        ->fillForm(['webhook_username' => null])
+        ->call('create')
+        ->assertHasFormErrors(['channel']);
+
+    $component
+        ->fillForm(['dahua_device_id' => $other->id])
         ->call('create')
         ->assertHasNoFormErrors();
 
@@ -114,7 +117,7 @@ test('camera edit preserves unset credentials and syncs clients and an overnight
     $basicHash = $camera->getRawOriginal('webhook_password');
 
     $component = Livewire::test(EditCamera::class, ['record' => $camera->getRouteKey()])
-        ->assertFormSet(['snapshot_password' => null, 'webhook_password' => null])
+        ->assertFormSet(['dahua_device_id' => null, 'webhook_password' => null])
         ->fillForm(['clients' => [$newClient->id], 'notify_from' => '21:00', 'notify_until' => '06:00'])
         ->call('save')
         ->assertHasNoFormErrors();
@@ -128,14 +131,13 @@ test('camera edit preserves unset credentials and syncs clients and an overnight
         ->and($camera->clients()->firstOrFail()->is($newClient))->toBeTrue();
 
     $component
-        ->fillForm(['snapshot_password' => 'rotated-digest-secret', 'webhook_password' => 'rotated-basic-secret'])
+        ->fillForm(['webhook_password' => 'rotated-basic-secret'])
         ->call('save')
         ->assertHasNoFormErrors()
-        ->assertDontSee('rotated-digest-secret', false)
         ->assertDontSee('rotated-basic-secret', false);
 
     $camera->refresh();
-    expect($camera->snapshot_password)->toBe('rotated-digest-secret')
+    expect($camera->snapshot_password)->toBe('existing-digest-secret')
         ->and(Hash::check('rotated-basic-secret', $camera->webhook_password))->toBeTrue();
 });
 

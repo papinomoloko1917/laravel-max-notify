@@ -1,7 +1,10 @@
 <?php
 
 use App\Models\Camera;
+use App\Models\DahuaDevice;
+use App\Services\DahuaConfiguration;
 use Flux\Flux;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
@@ -23,11 +26,7 @@ new #[Title('Камеры')] class extends Component
 
     public string $channel = '';
 
-    public string $snapshotBaseUrl = '';
-
-    public string $snapshotUsername = '';
-
-    public string $snapshotPassword = '';
+    public string $dahuaDeviceId = '';
 
     public string $webhookUsername = '';
 
@@ -43,13 +42,7 @@ new #[Title('Камеры')] class extends Component
 
     public string $editChannel = '';
 
-    public string $editSnapshotBaseUrl = '';
-
-    public string $editSnapshotUsername = '';
-
-    public string $editSnapshotPassword = '';
-
-    public bool $editingCameraHasSnapshotPassword = false;
+    public string $editDahuaDeviceId = '';
 
     public string $editWebhookUsername = '';
 
@@ -73,16 +66,12 @@ new #[Title('Камеры')] class extends Component
         return [
             'name' => 'название камеры',
             'channel' => 'канал регистратора',
-            'snapshotBaseUrl' => 'базовый URL устройства',
-            'snapshotUsername' => 'логин устройства для снимка',
-            'snapshotPassword' => 'пароль устройства для снимка',
+            'dahuaDeviceId' => 'устройство Dahua',
             'webhookUsername' => 'логин webhook',
             'webhookPassword' => 'пароль webhook',
             'editName' => 'название камеры',
             'editChannel' => 'канал регистратора',
-            'editSnapshotBaseUrl' => 'базовый URL устройства',
-            'editSnapshotUsername' => 'логин устройства для снимка',
-            'editSnapshotPassword' => 'новый пароль устройства для снимка',
+            'editDahuaDeviceId' => 'устройство Dahua',
             'editWebhookUsername' => 'логин webhook',
             'editWebhookPassword' => 'новый пароль webhook',
             'editNotifyFrom' => 'начало интервала',
@@ -100,13 +89,7 @@ new #[Title('Камеры')] class extends Component
 
         $this->editChannel = $camera->channel === null ? '' : (string) $camera->channel;
 
-        $this->editSnapshotBaseUrl = $camera->snapshot_base_url ?? '';
-
-        $this->editSnapshotUsername = $camera->snapshot_username ?? '';
-
-        $this->editSnapshotPassword = '';
-
-        $this->editingCameraHasSnapshotPassword = is_string($camera->snapshot_password);
+        $this->editDahuaDeviceId = (string) $camera->dahua_device_id;
 
         $this->editWebhookUsername = $camera->webhook_username ?? '';
 
@@ -121,80 +104,47 @@ new #[Title('Камеры')] class extends Component
         $this->editNotifyUntil = substr($camera->notify_until ?? '', 0, 5);
     }
 
-    public function createCamera(): void
+    public function createCamera(DahuaConfiguration $configuration): void
     {
-        $this->snapshotBaseUrl = rtrim($this->snapshotBaseUrl, '/');
-
         $this->validate([
             'name' => ['required', 'string', 'max:255'],
-            'channel' => [
-                'required',
-                'integer',
-                'min:1',
-                Rule::unique('cameras', 'channel')
-                    ->where(fn ($query) => $query->where('snapshot_base_url', $this->snapshotBaseUrl)),
-            ],
-            'snapshotBaseUrl' => ['required', 'url:http,https', 'max:2048', 'regex:/\Ahttps?:\/\/[^\/?#]+\z/i', 'not_regex:/@/'],
-            'snapshotUsername' => ['required', 'string', 'max:255'],
-            'snapshotPassword' => ['required', 'string', 'max:255'],
+            'channel' => ['required', 'integer', 'min:1', 'max:2147483647'],
+            'dahuaDeviceId' => ['required', 'integer', 'exists:dahua_devices,id'],
             'webhookUsername' => ['nullable', 'required_with:webhookPassword', 'string', 'max:255', 'unique:cameras,webhook_username'],
             'webhookPassword' => ['nullable', 'required_with:webhookUsername', 'string', 'min:12', 'max:72'],
             'is_active' => ['boolean'],
         ]);
 
-        Camera::create([
+        $configuration->saveCamera(new Camera, [
             'name' => $this->name,
             'channel' => (int) $this->channel,
-            'snapshot_base_url' => $this->snapshotBaseUrl,
-            'snapshot_username' => $this->snapshotUsername,
-            'snapshot_password' => $this->snapshotPassword,
+            'dahua_device_id' => (int) $this->dahuaDeviceId,
             'webhook_username' => $this->webhookUsername === '' ? null : $this->webhookUsername,
             'webhook_password' => $this->webhookPassword === '' ? null : $this->webhookPassword,
             'is_active' => $this->is_active,
-        ]);
+        ], 'channel', 'dahuaDeviceId', 'webhookUsername');
 
-        $this->reset(
-            'name',
-            'channel',
-            'snapshotBaseUrl',
-            'snapshotUsername',
-            'snapshotPassword',
-            'webhookUsername',
-            'webhookPassword',
-        );
+        $this->reset('name', 'channel', 'dahuaDeviceId', 'webhookUsername', 'webhookPassword');
     }
 
-    public function updateCamera(): void
+    public function updateCamera(DahuaConfiguration $configuration): void
     {
-        $this->editSnapshotBaseUrl = rtrim($this->editSnapshotBaseUrl, '/');
+        $camera = Camera::findOrFail($this->editingCameraId);
+        $hasWebhookPassword = is_string($camera->webhook_password);
 
         $this->validate([
             'editName' => ['required', 'string', 'max:255'],
-            'editChannel' => [
-                'nullable',
-                'integer',
-                'min:1',
-                Rule::unique('cameras', 'channel')
-                    ->where(fn ($query) => $query->where('snapshot_base_url', $this->editSnapshotBaseUrl))
-                    ->ignore($this->editingCameraId),
-            ],
-            'editSnapshotBaseUrl' => ['required', 'url:http,https', 'max:2048', 'regex:/\Ahttps?:\/\/[^\/?#]+\z/i', 'not_regex:/@/'],
-            'editSnapshotUsername' => ['required', 'string', 'max:255'],
-            'editSnapshotPassword' => [
-                Rule::requiredIf(! $this->editingCameraHasSnapshotPassword),
-                'nullable',
-                'string',
-                'max:255',
-            ],
+            'editChannel' => ['nullable', 'integer', 'min:1', 'max:2147483647'],
+            'editDahuaDeviceId' => ['nullable', 'integer', 'exists:dahua_devices,id'],
             'editWebhookUsername' => [
-                Rule::requiredIf($this->editingCameraHasWebhookPassword || $this->editWebhookPassword !== ''),
+                Rule::requiredIf($hasWebhookPassword || $this->editWebhookPassword !== ''),
                 'nullable',
                 'string',
                 'max:255',
-                Rule::unique('cameras', 'webhook_username')->ignore($this->editingCameraId),
+                Rule::unique('cameras', 'webhook_username')->ignore($camera->id),
             ],
             'editWebhookPassword' => [
-                Rule::requiredIf(! $this->editingCameraHasWebhookPassword && $this->editWebhookUsername !== ''),
+                Rule::requiredIf(! $hasWebhookPassword && $this->editWebhookUsername !== ''),
                 'nullable',
                 'string',
                 'min:12',
@@ -205,13 +155,10 @@ new #[Title('Камеры')] class extends Component
             'editNotifyUntil' => ['nullable', 'date_format:H:i', 'required_with:editNotifyFrom'],
         ]);
 
-        $camera = Camera::findOrFail($this->editingCameraId);
-
         $attributes = [
             'name' => $this->editName,
             'channel' => $this->editChannel === '' ? null : (int) $this->editChannel,
-            'snapshot_base_url' => $this->editSnapshotBaseUrl,
-            'snapshot_username' => $this->editSnapshotUsername,
+            'dahua_device_id' => $this->editDahuaDeviceId === '' ? null : (int) $this->editDahuaDeviceId,
             'webhook_username' => $this->editWebhookUsername === '' ? null : $this->editWebhookUsername,
             'is_active' => $this->editIsActive,
             'notify_from' => $this->editNotifyFrom === '' ? null : $this->editNotifyFrom,
@@ -222,13 +169,9 @@ new #[Title('Камеры')] class extends Component
             $attributes['webhook_password'] = $this->editWebhookPassword;
         }
 
-        if ($this->editSnapshotPassword !== '') {
-            $attributes['snapshot_password'] = $this->editSnapshotPassword;
-        }
+        $configuration->saveCamera($camera, $attributes, 'editChannel', 'editDahuaDeviceId', 'editWebhookUsername');
 
-        $camera->update($attributes);
-
-        $this->reset('editSnapshotPassword', 'editWebhookPassword');
+        $this->reset('editWebhookPassword');
 
         Flux::modal('edit-camera')->close();
     }
@@ -259,10 +202,18 @@ new #[Title('Камеры')] class extends Component
     public function cameras(): LengthAwarePaginator
     {
         return Camera::query()
+            ->with('dahuaDevice:id,name,device_type')
             ->when($this->filter === 'active', fn ($q) => $q->where('is_active', true))
             ->when($this->filter === 'inactive', fn ($q) => $q->where('is_active', false))
             ->orderBy('name')
             ->paginate(10);
+    }
+
+    /** @return Collection<int, DahuaDevice> */
+    #[Computed]
+    public function devices(): Collection
+    {
+        return DahuaDevice::query()->orderBy('name')->get(['id', 'name', 'device_type']);
     }
 
     public function updatedFilter(): void
@@ -309,7 +260,13 @@ new #[Title('Камеры')] class extends Component
                         <flux:table.row>
                             <flux:table.cell>{{ $loop->iteration }}</flux:table.cell>
                             <flux:table.cell>{{ $camera->name }}</flux:table.cell>
-                            <flux:table.cell>{{ $camera->snapshot_base_url ?? '—' }}</flux:table.cell>
+                            <flux:table.cell>
+                                @if ($camera->dahuaDevice)
+                                    {{ $camera->dahuaDevice->name }} · {{ $camera->dahuaDevice->typeLabel() }}
+                                @else
+                                    <flux:badge color="amber">Legacy-конфигурация</flux:badge>
+                                @endif
+                            </flux:table.cell>
                             <flux:table.cell>{{ $camera->channel ?? '—' }}</flux:table.cell>
                             <flux:table.cell class="py-0">
                                 <flux:badge color="{{ $camera->is_active === true ? 'green' : 'red' }}" size="sm">
@@ -394,27 +351,13 @@ new #[Title('Камеры')] class extends Component
 
                     <flux:separator text="Получение снимка" />
 
-                    <flux:input
-                        wire:model="snapshotBaseUrl"
-                        label="Базовый URL устройства"
-                        placeholder="http://10.10.0.117"
-                        description="Только адрес и порт, без /cgi-bin/snapshot.cgi и channel"
-                    />
-
-                    <flux:input
-                        wire:model="snapshotUsername"
-                        label="Логин устройства для снимка"
-                        autocomplete="off"
-                        description="Учётная запись на камере или регистраторе; используется Digest-аутентификация"
-                    />
-
-                    <flux:input
-                        wire:model="snapshotPassword"
-                        label="Пароль устройства для снимка"
-                        type="password"
-                        autocomplete="new-password"
-                        description="Хранится в базе в зашифрованном виде и не отображается"
-                    />
+                    <flux:select wire:model="dahuaDeviceId" label="Устройство Dahua">
+                        <flux:select.option value="">Выберите устройство</flux:select.option>
+                        @foreach ($this->devices as $device)
+                            <flux:select.option value="{{ $device->id }}">{{ $device->name }} · {{ $device->typeLabel() }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
+                    <flux:link :href="\App\Filament\Resources\DahuaDevices\DahuaDeviceResource::getUrl('index', panel: 'admin')">Управление устройствами Dahua</flux:link>
 
                     <flux:separator text="Необязательный Basic Auth для webhook" />
 
@@ -470,27 +413,15 @@ new #[Title('Камеры')] class extends Component
 
                     <flux:separator text="Получение снимка" />
 
-                    <flux:input
-                        wire:model="editSnapshotBaseUrl"
-                        label="Базовый URL устройства"
-                        placeholder="http://10.10.0.117"
-                        description="Только адрес и порт, без /cgi-bin/snapshot.cgi и channel"
-                    />
-
-                    <flux:input
-                        wire:model="editSnapshotUsername"
-                        label="Логин устройства для снимка"
-                        autocomplete="off"
-                        description="Учётная запись на камере или регистраторе; используется Digest-аутентификация"
-                    />
-
-                    <flux:input
-                        wire:model="editSnapshotPassword"
-                        label="Новый пароль устройства для снимка"
-                        type="password"
-                        autocomplete="new-password"
-                        description="Оставьте пустым, чтобы сохранить действующий пароль"
-                    />
+                    <flux:select wire:model.live="editDahuaDeviceId" label="Устройство Dahua">
+                        <flux:select.option value="">Без привязки</flux:select.option>
+                        @foreach ($this->devices as $device)
+                            <flux:select.option value="{{ $device->id }}">{{ $device->name }} · {{ $device->typeLabel() }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
+                    @if ($editDahuaDeviceId === '')
+                        <flux:callout color="amber" icon="exclamation-triangle" heading="Для снимков используется legacy-конфигурация камеры." />
+                    @endif
 
                     <flux:separator text="Необязательный Basic Auth для webhook" />
 

@@ -7,6 +7,7 @@ use App\Models\Camera;
 use App\Models\CameraEvent;
 use App\Services\CameraEventSnapshotStore;
 use App\Services\DahuaClient;
+use App\Services\DahuaOrigin;
 use App\Services\NotificationWindow;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -165,21 +166,30 @@ class DahuaWebhookController extends Controller
         ]);
 
         try {
-            if (
-                ! is_string($camera->snapshot_base_url)
-                || $camera->snapshot_base_url === ''
-                || ! is_string($camera->snapshot_username)
-                || $camera->snapshot_username === ''
-                || ! is_string($camera->snapshot_password)
-                || $camera->snapshot_password === ''
-            ) {
+            $connection = $camera;
+            if ($camera->dahua_device_id !== null) {
+                $device = $camera->dahuaDevice;
+                if ($device === null || ! $device->is_active || DahuaOrigin::normalize($device->snapshot_base_url) === null) {
+                    throw new UnexpectedValueException('Linked Dahua device is unavailable.');
+                }
+
+                $connection = $device;
+            }
+
+            $origin = $connection->snapshot_base_url;
+            $snapshotUsername = $connection->snapshot_username;
+            $snapshotPassword = $connection->snapshot_password;
+
+            if (! is_string($origin) || $origin === ''
+                || ! is_string($snapshotUsername) || $snapshotUsername === ''
+                || ! is_string($snapshotPassword) || $snapshotPassword === '') {
                 throw new UnexpectedValueException('Camera snapshot connection is not configured.');
             }
 
             $jpeg = $dahuaClient->snapshot(
-                $camera->snapshot_base_url,
-                $camera->snapshot_username,
-                $camera->snapshot_password,
+                $origin,
+                $snapshotUsername,
+                $snapshotPassword,
                 (int) $validated['channel'],
             );
 

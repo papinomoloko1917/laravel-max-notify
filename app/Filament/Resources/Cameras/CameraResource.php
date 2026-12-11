@@ -7,6 +7,7 @@ use App\Filament\Resources\Cameras\Pages\EditCamera;
 use App\Filament\Resources\Cameras\Pages\ListCameras;
 use App\Filament\Resources\Cameras\Pages\ViewCamera;
 use App\Models\Camera;
+use App\Models\DahuaDevice;
 use BackedEnum;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -17,6 +18,7 @@ use Filament\Infolists\Components\IconEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
@@ -24,7 +26,6 @@ use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
-use Illuminate\Validation\Rules\Unique;
 
 class CameraResource extends Resource
 {
@@ -58,32 +59,25 @@ class CameraResource extends Resource
             Section::make('Получение снимков')
                 ->columns(2)
                 ->schema([
-                    TextInput::make('snapshot_base_url')
-                        ->label('Базовый URL устройства')
-                        ->required()
-                        ->maxLength(2048)
-                        ->rules(['string', 'url:http,https', 'regex:/\Ahttps?:\/\/[^\/?#]+\z/i', 'not_regex:/@/'])
-                        ->mutateStateForValidationUsing(self::normalizeOrigin(...))
-                        ->dehydrateStateUsing(self::normalizeOrigin(...)),
+                    Select::make('dahua_device_id')
+                        ->label('Устройство Dahua')
+                        ->options(fn (): array => DahuaDevice::query()->orderBy('name')->get(['id', 'name', 'device_type'])
+                            ->mapWithKeys(fn (DahuaDevice $device): array => [$device->id => $device->name . ' · ' . $device->typeLabel()])
+                            ->all())
+                        ->searchable()
+                        ->rule('integer')
+                        ->exists(table: DahuaDevice::class, column: 'id')
+                        ->required(fn (string $operation): bool => $operation === 'create'),
                     TextInput::make('channel')
-                        ->label('Канал регистратора')
+                        ->label('Канал устройства')
                         ->required(fn (string $operation): bool => $operation === 'create')
                         ->integer()
                         ->minValue(1)
-                        ->maxValue(2147483647)
-                        ->unique(modifyRuleUsing: function (Unique $rule, Get $get): Unique {
-                            $origin = self::normalizeOrigin($get('snapshot_base_url'));
-
-                            return $rule->where('snapshot_base_url', is_string($origin) ? $origin : null);
-                        }),
-                    TextInput::make('snapshot_username')->label('Логин Digest')->required()->maxLength(255),
-                    TextInput::make('snapshot_password')
-                        ->label('Новый пароль Digest')
-                        ->password()
-                        ->autocomplete('new-password')
-                        ->required(fn (?Camera $record): bool => $record?->getRawOriginal('snapshot_password') === null)
-                        ->maxLength(255)
-                        ->dehydrated(fn (mixed $state): bool => filled($state)),
+                        ->maxValue(2147483647),
+                    Text::make('Устройство не привязано. Для снимков используется legacy-конфигурация камеры.')
+                        ->color('warning')
+                        ->visible(fn (?Camera $record, Get $get): bool => $record !== null && blank($get('dahua_device_id')))
+                        ->columnSpanFull(),
                 ]),
             Section::make('Basic Auth для webhook')
                 ->columns(2)
@@ -122,11 +116,6 @@ class CameraResource extends Resource
         ]);
     }
 
-    private static function normalizeOrigin(mixed $state): mixed
-    {
-        return is_string($state) ? rtrim($state, '/') : $state;
-    }
-
     public static function infolist(Schema $schema): Schema
     {
         return $schema
@@ -134,7 +123,9 @@ class CameraResource extends Resource
             ->components([
                 TextEntry::make('name')->label('Название'),
                 IconEntry::make('is_active')->label('Активна')->boolean(),
-                TextEntry::make('snapshot_base_url')->label('Базовый URL')->placeholder('—'),
+                TextEntry::make('dahuaDevice.name')->label('Устройство')->placeholder('Только legacy-конфигурация'),
+                TextEntry::make('dahuaDevice.device_type')->label('Тип устройства')
+                    ->formatStateUsing(fn (string $state): string => DahuaDevice::TYPES[$state]),
                 TextEntry::make('channel')->label('Канал')->placeholder('—'),
                 TextEntry::make('notify_from')->label('Начало уведомлений')->placeholder('—'),
                 TextEntry::make('notify_until')->label('Конец уведомлений')->placeholder('—'),
@@ -148,6 +139,9 @@ class CameraResource extends Resource
             ->defaultSort('name')
             ->columns([
                 TextColumn::make('name')->label('Название')->searchable()->sortable(),
+                TextColumn::make('dahuaDevice.name')->label('Устройство')->placeholder('Legacy-конфигурация'),
+                TextColumn::make('dahuaDevice.device_type')->label('Тип устройства')
+                    ->formatStateUsing(fn (string $state): string => DahuaDevice::TYPES[$state]),
                 TextColumn::make('channel')->label('Канал'),
                 IconColumn::make('is_active')->label('Активна')->boolean(),
                 TextColumn::make('clients_count')->label('Получатели')->counts('clients'),

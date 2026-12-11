@@ -3,8 +3,11 @@
 namespace App\Filament\Resources\Cameras\Pages;
 
 use App\Filament\Resources\Cameras\CameraResource;
+use App\Models\Camera;
+use App\Services\DahuaConfiguration;
 use Filament\Actions\ViewAction;
 use Filament\Resources\Pages\EditRecord;
+use Illuminate\Database\Eloquent\Model;
 
 class EditCamera extends EditRecord
 {
@@ -15,8 +18,22 @@ class EditCamera extends EditRecord
         return [ViewAction::make()];
     }
 
+    /** @param array<string, mixed> $data */
+    protected function handleRecordUpdate(Model $record, array $data): Camera
+    {
+        /** @var Camera $record */
+        return $this->record = app(DahuaConfiguration::class)->saveCamera($record, $data, 'data.channel', 'data.dahua_device_id', 'data.webhook_username');
+    }
+
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        unset($data['snapshot_base_url'], $data['snapshot_username']);
+
+        return $data;
+    }
+
     protected function afterSave(): void
     {
-        unset($this->data['snapshot_password'], $this->data['webhook_password']);
+        unset($this->data['webhook_password']);
     }
 }

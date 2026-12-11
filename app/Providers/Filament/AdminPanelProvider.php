@@ -5,6 +5,7 @@ namespace App\Providers\Filament;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Resources\Cameras\CameraResource;
 use App\Filament\Resources\Clients\ClientResource;
+use App\Filament\Resources\DahuaDevices\DahuaDeviceResource;
 use App\Http\Middleware\SetAdminLocale;
 use Filament\Actions\Action;
 use Filament\Http\Middleware\Authenticate;
@@ -37,7 +38,7 @@ class AdminPanelProvider extends PanelProvider
                 'logout' => fn (Action $action): Action => $action->url(fn (): string => route('logout')),
             ])
             ->databaseTransactions()
-            ->resources([CameraResource::class, ClientResource::class])
+            ->resources([DahuaDeviceResource::class, CameraResource::class, ClientResource::class])
             ->pages([Dashboard::class])
             ->navigationItems([
                 NavigationItem::make('Журнал событий')

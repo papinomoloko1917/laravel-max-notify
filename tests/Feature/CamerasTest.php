@@ -2,8 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\DahuaDevices\Pages\CreateDahuaDevice;
 use App\Models\Camera;
+use App\Models\DahuaDevice;
 use App\Models\User;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Livewire\Livewire;
@@ -34,10 +37,9 @@ class CamerasTest extends TestCase
         $response->assertSee('Логин webhook');
         $response->assertSee('Пароль webhook');
         $response->assertSee('Новый пароль webhook');
-        $response->assertSee('Базовый URL устройства');
-        $response->assertSee('Логин устройства для снимка');
-        $response->assertSee('Пароль устройства для снимка');
-        $response->assertSee('Новый пароль устройства для снимка');
+        $response->assertSee('Устройство Dahua');
+        $response->assertSee('Управление устройствами Dahua');
+        $response->assertDontSee('Новый пароль устройства для снимка');
     }
 
     public function test_authenticated_user_sees_cameras_ordered_by_name_with_statuses(): void
@@ -82,12 +84,15 @@ class CamerasTest extends TestCase
 
         $this->actingAs($user);
 
+        $device = DahuaDevice::factory()->create([
+            'snapshot_base_url' => 'http://10.10.0.117',
+            'snapshot_password' => 'snapshot-secret',
+        ]);
+
         $component = Livewire::test('pages::cameras.index')
             ->set('name', 'Камера №1')
             ->set('channel', '13')
-            ->set('snapshotBaseUrl', 'http://10.10.0.117/')
-            ->set('snapshotUsername', 'snapshot-user')
-            ->set('snapshotPassword', 'snapshot-secret')
+            ->set('dahuaDeviceId', (string) $device->id)
             ->set('webhookUsername', 'camera-13-events')
             ->set('webhookPassword', 'webhook-secret-13')
             ->set('is_active', true)
@@ -96,9 +101,7 @@ class CamerasTest extends TestCase
         $component->assertHasNoErrors();
         $component->assertSet('name', '');
         $component->assertSet('channel', '');
-        $component->assertSet('snapshotBaseUrl', '');
-        $component->assertSet('snapshotUsername', '');
-        $component->assertSet('snapshotPassword', '');
+        $component->assertSet('dahuaDeviceId', '');
         $component->assertSet('webhookUsername', '');
         $component->assertSet('webhookPassword', '');
         $component->assertSee('Камера №1');
@@ -107,6 +110,7 @@ class CamerasTest extends TestCase
             'name' => 'Камера №1',
             'channel' => 13,
             'snapshot_base_url' => 'http://10.10.0.117',
+            'dahua_device_id' => $device->id,
             'snapshot_username' => 'snapshot-user',
             'webhook_username' => 'camera-13-events',
             'is_active' => true,
@@ -215,10 +219,9 @@ class CamerasTest extends TestCase
             ->assertSet('editingCameraId', $camera->id)
             ->assertSet('editName', $camera->name)
             ->assertSet('editChannel', '13')
-            ->assertSet('editSnapshotBaseUrl', 'http://nvr.test')
-            ->assertSet('editSnapshotUsername', 'snapshot-user')
-            ->assertSet('editSnapshotPassword', '')
-            ->assertSet('editingCameraHasSnapshotPassword', true)
+            ->assertSet('editDahuaDeviceId', '')
+            ->assertSee('legacy-конфигурация камеры')
+            ->assertDontSee('existing-snapshot-secret', false)
             ->assertSet('editWebhookUsername', 'camera-13-events')
             ->assertSet('editWebhookPassword', '')
             ->assertSet('editingCameraHasWebhookPassword', true)
@@ -260,7 +263,7 @@ class CamerasTest extends TestCase
         ]);
 
         $component->assertSet('editWebhookPassword', '');
-        $component->assertSet('editSnapshotPassword', '');
+        $component->assertSet('editDahuaDeviceId', '');
 
         $this->assertSame(
             $originalSnapshotCiphertext,
@@ -272,6 +275,32 @@ class CamerasTest extends TestCase
             'name' => 'Тестовая камера',
             'is_active' => true,
         ]);
+    }
+
+    public function test_legacy_camera_can_be_linked_and_detached_from_the_existing_page(): void
+    {
+        $camera = Camera::factory()->create(['channel' => 3]);
+        $device = DahuaDevice::factory()->create(['snapshot_base_url' => 'http://assigned.test']);
+
+        $page = Livewire::test('pages::cameras.index')
+            ->call('startEditing', $camera->id)
+            ->set('editDahuaDeviceId', (string) $device->id)
+            ->call('updateCamera')
+            ->assertHasNoErrors();
+
+        $camera->refresh();
+        $this->assertSame($device->id, $camera->dahua_device_id);
+        $this->assertSame('http://assigned.test', $camera->snapshot_base_url);
+        $this->assertSame($device->getRawOriginal('snapshot_password'), $camera->getRawOriginal('snapshot_password'));
+
+        $page->call('startEditing', $camera->id)
+            ->set('editDahuaDeviceId', '')
+            ->call('updateCamera')
+            ->assertHasNoErrors();
+
+        $camera->refresh();
+        $this->assertNull($camera->dahua_device_id);
+        $this->assertSame($device->getRawOriginal('snapshot_password'), $camera->getRawOriginal('snapshot_password'));
     }
 
     public function test_webhook_credentials_can_be_added_to_an_existing_camera(): void
@@ -327,36 +356,29 @@ class CamerasTest extends TestCase
 
     public function test_camera_channel_must_be_unique_for_the_same_snapshot_device(): void
     {
-        Camera::factory()->create([
-            'channel' => 13,
-            'snapshot_base_url' => 'http://nvr.test',
-        ]);
+        $device = DahuaDevice::factory()->create();
+        Camera::factory()->for($device)->create(['channel' => 13]);
 
         Livewire::test('pages::cameras.index')
             ->set('name', 'Другая камера')
             ->set('channel', '13')
-            ->set('snapshotBaseUrl', 'http://nvr.test')
-            ->set('snapshotUsername', 'snapshot-user')
-            ->set('snapshotPassword', 'snapshot-password')
+            ->set('dahuaDeviceId', (string) $device->id)
             ->call('createCamera')
-            ->assertHasErrors(['channel' => 'unique']);
+            ->assertHasErrors(['channel']);
 
         $this->assertDatabaseCount('cameras', 1);
     }
 
     public function test_same_channel_can_be_used_by_different_snapshot_devices(): void
     {
-        Camera::factory()->create([
-            'channel' => 1,
-            'snapshot_base_url' => 'http://first-camera.test',
-        ]);
+        $firstDevice = DahuaDevice::factory()->create(['snapshot_base_url' => 'http://first-camera.test']);
+        $secondDevice = DahuaDevice::factory()->create(['snapshot_base_url' => 'http://second-camera.test']);
+        Camera::factory()->for($firstDevice)->create(['channel' => 1, 'snapshot_base_url' => 'http://first-camera.test']);
 
         Livewire::test('pages::cameras.index')
             ->set('name', 'Вторая камера')
             ->set('channel', '1')
-            ->set('snapshotBaseUrl', 'http://second-camera.test')
-            ->set('snapshotUsername', 'snapshot-user')
-            ->set('snapshotPassword', 'snapshot-password')
+            ->set('dahuaDeviceId', (string) $secondDevice->id)
             ->call('createCamera')
             ->assertHasNoErrors();
 
@@ -365,16 +387,20 @@ class CamerasTest extends TestCase
 
     public function test_snapshot_base_url_must_not_contain_a_path_or_query(): void
     {
-        Livewire::test('pages::cameras.index')
-            ->set('name', 'Камера с полным URL')
-            ->set('channel', '1')
-            ->set('snapshotBaseUrl', 'http://camera.test/cgi-bin/snapshot.cgi?channel=1')
-            ->set('snapshotUsername', 'snapshot-user')
-            ->set('snapshotPassword', 'snapshot-password')
-            ->call('createCamera')
-            ->assertHasErrors(['snapshotBaseUrl' => 'regex']);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
 
-        $this->assertDatabaseEmpty('cameras');
+        Livewire::test(CreateDahuaDevice::class)
+            ->fillForm([
+                'name' => 'Устройство с полным URL',
+                'snapshot_base_url' => 'http://camera.test/cgi-bin/snapshot.cgi?channel=1',
+                'snapshot_username' => 'snapshot-user',
+                'snapshot_password' => 'test-invalid-submit-secret',
+            ])
+            ->call('create')
+            ->assertHasFormErrors(['snapshot_base_url'])
+            ->assertDontSee('test-invalid-submit-secret', false);
+
+        $this->assertDatabaseEmpty('dahua_devices');
     }
 
     public function test_camera_name_is_required_when_updating(): void

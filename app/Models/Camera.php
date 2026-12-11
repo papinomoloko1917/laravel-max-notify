@@ -5,6 +5,7 @@ namespace App\Models;
 use Database\Factories\CameraFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
@@ -17,6 +18,7 @@ class Camera extends Model
     protected $fillable = [
         'name',
         'channel',
+        'dahua_device_id',
         'snapshot_base_url',
         'snapshot_username',
         'snapshot_password',
@@ -50,6 +52,12 @@ class Camera extends Model
         static::creating(function (Camera $camera): void {
             $camera->webhook_token ??= Str::random(24);
         });
+    }
+
+    /** @return BelongsTo<DahuaDevice, $this> */
+    public function dahuaDevice(): BelongsTo
+    {
+        return $this->belongsTo(DahuaDevice::class);
     }
 
     /** @return BelongsToMany<Client, $this> */
