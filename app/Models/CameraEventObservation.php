@@ -2,9 +2,17 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property array<string, mixed>|null $metadata
+ * @property array<string, mixed>|null $bounding_box
+ * @property CarbonImmutable|null $occurred_at
+ * @property CarbonImmutable $received_at
+ */
 class CameraEventObservation extends Model
 {
     protected $dateFormat = 'Y-m-d H:i:s.uP';
@@ -38,5 +46,11 @@ class CameraEventObservation extends Model
     public function source(): BelongsTo
     {
         return $this->belongsTo(CameraEventSource::class, 'camera_event_source_id');
+    }
+
+    /** @return HasMany<CameraEventImage, $this> */
+    public function images(): HasMany
+    {
+        return $this->hasMany(CameraEventImage::class, 'camera_event_observation_id');
     }
 }

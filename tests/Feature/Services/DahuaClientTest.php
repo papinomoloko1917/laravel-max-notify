@@ -18,7 +18,7 @@ class DahuaClientTest extends TestCase
 
         Http::fake([
             'http://nvr.test/cgi-bin/snapshot.cgi*' => Http::response(
-                'fake-jpeg-content',
+                file_get_contents(base_path('tests/Fixtures/scene.jpg')),
                 200,
                 ['Content-Type' => 'image/jpeg'],
             ),
@@ -34,7 +34,7 @@ class DahuaClientTest extends TestCase
         );
 
         $this->assertSame(
-            'fake-jpeg-content',
+            file_get_contents(base_path('tests/Fixtures/scene.jpg')),
             $snapshot,
         );
 
@@ -50,7 +50,7 @@ class DahuaClientTest extends TestCase
 
         Http::fake([
             'http://nvr.test/cgi-bin/snapshot.cgi*' => Http::response(
-                'fake-jpeg-content',
+                file_get_contents(base_path('tests/Fixtures/scene.jpg')),
                 401,
                 ['Content-Type' => 'text/plain'],
             ),
@@ -69,7 +69,7 @@ class DahuaClientTest extends TestCase
 
         Http::fake([
             'http://nvr.test/cgi-bin/snapshot.cgi*' => Http::response(
-                'fake-jpeg-content',
+                file_get_contents(base_path('tests/Fixtures/scene.jpg')),
                 200,
                 ['Content-Type' => 'text/plain'],
             ),

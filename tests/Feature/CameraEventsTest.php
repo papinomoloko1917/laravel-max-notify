@@ -6,6 +6,7 @@ use App\Models\Camera;
 use App\Models\CameraEvent;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use RuntimeException;
 use Tests\TestCase;
@@ -13,6 +14,13 @@ use Tests\TestCase;
 class CameraEventsTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('local');
+    }
 
     public function test_guest_cannot_access_camera_events_page(): void
     {

@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 test('the 17-migration schema upgrades conservatively and rolls back without losing legacy data', function () {
-    $this->artisan('migrate:rollback', ['--step' => 3, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 4, '--force' => true])->assertSuccessful();
     $this->artisan('migrate:rollback', ['--step' => 2, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(17)
         ->and(Schema::hasColumn('cameras', 'dahua_device_id'))->toBeFalse()

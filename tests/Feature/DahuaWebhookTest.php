@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\ProcessCameraEvent;
 use App\Models\Camera;
 use App\Models\CameraEvent;
-use App\Services\CameraEventSnapshotStore;
+use App\Services\CameraEvents\Images\CameraEventImageStore;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +30,7 @@ class DahuaWebhookTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(function () {
             return array_shift($this->snapshotResponses)
-                ?? Http::response('early-jpeg', 200, ['Content-Type' => 'image/jpeg']);
+                ?? Http::response(file_get_contents(base_path('tests/Fixtures/scene.jpg')), 200, ['Content-Type' => 'image/jpeg']);
         });
     }
 
@@ -97,13 +97,13 @@ class DahuaWebhookTest extends TestCase
         ]);
 
         Storage::disk('local')->assertExists(
-            app(CameraEventSnapshotStore::class)->path((int) $cameraEvent->id),
+            app(CameraEventImageStore::class)->path((int) $cameraEvent->id, 'fallback_snapshot'),
         );
 
         $this->assertSame(
-            'early-jpeg',
+            file_get_contents(base_path('tests/Fixtures/scene.jpg')),
             Storage::disk('local')->get(
-                app(CameraEventSnapshotStore::class)->path((int) $cameraEvent->id),
+                app(CameraEventImageStore::class)->path((int) $cameraEvent->id, 'fallback_snapshot'),
             ),
         );
 
@@ -173,7 +173,7 @@ class DahuaWebhookTest extends TestCase
 
         $this->snapshotResponses = [
             Http::response('Invalid Authority!', 401, ['Content-Type' => 'text/plain']),
-            Http::response('retry-jpeg', 200, ['Content-Type' => 'image/jpeg']),
+            Http::response(file_get_contents(base_path('tests/Fixtures/scene.jpg')), 200, ['Content-Type' => 'image/jpeg']),
         ];
 
         Queue::fake();
@@ -191,7 +191,7 @@ class DahuaWebhookTest extends TestCase
         $this->assertNotNull($failedEvent->failure_type);
         $this->assertNotNull($failedEvent->processed_at);
         Storage::disk('local')->assertMissing(
-            app(CameraEventSnapshotStore::class)->path((int) $failedEvent->id),
+            app(CameraEventImageStore::class)->path((int) $failedEvent->id, 'fallback_snapshot'),
         );
 
         $retryResponse = $this->withBasicAuth($username, $password)->get($url);
@@ -204,7 +204,7 @@ class DahuaWebhookTest extends TestCase
         $retriedEvent = CameraEvent::query()->latest('id')->firstOrFail();
 
         Storage::disk('local')->assertExists(
-            app(CameraEventSnapshotStore::class)->path((int) $retriedEvent->id),
+            app(CameraEventImageStore::class)->path((int) $retriedEvent->id, 'fallback_snapshot'),
         );
 
         Log::shouldHaveReceived('error')
@@ -284,7 +284,7 @@ class DahuaWebhookTest extends TestCase
         $this->assertStringNotContainsString($dahuaUsername, $payload);
         $this->assertStringNotContainsString($dahuaPassword, $payload);
         $this->assertStringNotContainsString($maxToken, $payload);
-        $this->assertStringNotContainsString('early-jpeg', $payload);
+        $this->assertStringNotContainsString(base64_encode(file_get_contents(base_path('tests/Fixtures/scene.jpg'))), $payload);
     }
 
     public function test_arbitrary_authorization_header_is_not_copied_to_the_log(): void

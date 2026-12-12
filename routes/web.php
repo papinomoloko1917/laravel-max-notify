@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\CameraEventImageController;
 use App\Http\Controllers\DahuaWebhookController;
 use Illuminate\Support\Facades\Route;
 
@@ -15,6 +16,9 @@ Route::middleware(['auth'])->group(function () {
     Route::livewire('/clients', 'pages::clients.index')->name('clients.index');
 
     Route::livewire('/events', 'pages::events.index')->name('events.index');
+
+    Route::get('/events/{cameraEvent}/images/{image}', CameraEventImageController::class)
+        ->whereNumber(['cameraEvent', 'image'])->middleware('auth:web')->name('events.images.show');
 });
 
 Route::get('/webhooks/dahua', DahuaWebhookController::class)

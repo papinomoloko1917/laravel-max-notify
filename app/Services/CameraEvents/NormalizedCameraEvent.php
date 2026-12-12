@@ -2,6 +2,7 @@
 
 namespace App\Services\CameraEvents;
 
+use App\Services\CameraEvents\Images\CameraEventImages;
 use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\Validator;
@@ -19,7 +20,7 @@ final readonly class NormalizedCameraEvent
     ) {}
 
     /** @param array<string, mixed> $input */
-    public static function from(array $input, CarbonImmutable $receivedAt, bool $legacy, bool $providedJpeg): self
+    public static function from(array $input, CarbonImmutable $receivedAt, bool $legacy, CameraEventImages $images): self
     {
         $opaqueId = ['nullable', 'string', 'max:128', 'regex:/\A[A-Za-z0-9._:-]+\z/'];
         $rules = [
@@ -44,17 +45,24 @@ final readonly class NormalizedCameraEvent
         }
 
         $data = Validator::make($input, $rules + [
-            'metadata.frame_kind' => ['sometimes', 'in:scene,cgi_snapshot'],
+            'metadata.frame_kind' => ['sometimes', 'in:scene,target,cgi_snapshot'],
             'metadata.target_image_available' => ['sometimes', 'boolean:strict'],
         ])->validate();
         [$occurredAt, $offset, $fraction] = self::deviceTime($data['occurred_at'] ?? null);
 
-        $frameKind = $providedJpeg ? 'scene' : 'cgi_snapshot';
+        $frameKind = $images->overview !== null ? 'scene' : ($images->target !== null ? 'target' : 'cgi_snapshot');
         $metadata = $data['metadata'] ?? [];
         if (($metadata['frame_kind'] ?? $frameKind) !== $frameKind) {
             throw ValidationException::withMessages(['metadata' => 'Frame kind does not match the capture mode.']);
         }
         $metadata['frame_kind'] = $frameKind;
+        if ($images->boxOverviewSha256 !== null) {
+            if ($images->overview === null || ! isset($data['bounding_box'])
+                || preg_match('/\A[0-9a-f]{64}\z/', $images->boxOverviewSha256) !== 1) {
+                throw ValidationException::withMessages(['bounding_box' => 'Invalid overview binding.']);
+            }
+            $metadata['box_overview_sha256'] = $images->boxOverviewSha256;
+        }
         ksort($metadata);
 
         return new self($data['source_channel'] ?? null, $data['source_rule_code'], $data['request_id'] ?? null, $receivedAt, [
@@ -140,11 +148,14 @@ final readonly class NormalizedCameraEvent
         return $box;
     }
 
-    public function fingerprint(?string $jpeg): string
+    public function fingerprint(CameraEventImages $images): string
     {
-        return hash('sha256', json_encode([
-            $this->observation,
-            $jpeg === null ? null : hash('sha256', $jpeg),
-        ], JSON_THROW_ON_ERROR));
+        $overview = $images->overview === null ? null : hash('sha256', $images->overview);
+        // Keep the Phase 3 hash for requests with its original contract.
+        $roles = $images->target === null
+            ? $overview
+            : ['overview' => $overview, 'target' => hash('sha256', $images->target)];
+
+        return hash('sha256', json_encode([$this->observation, $roles], JSON_THROW_ON_ERROR));
     }
 }

@@ -31,6 +31,9 @@ class CameraEvent extends Model
         'processed_at',
         'ingestion_status',
         'ingestion_expires_at',
+        'uses_image_archive',
+        'images_removed_at',
+        'image_cleanup',
     ];
 
     protected function casts(): array
@@ -40,6 +43,8 @@ class CameraEvent extends Model
             'recipients_total' => 'integer',
             'recipients_sent' => 'integer',
             'processed_at' => 'datetime',
+            'uses_image_archive' => 'boolean',
+            'images_removed_at' => 'immutable_datetime',
         ];
     }
 
@@ -70,5 +75,11 @@ class CameraEvent extends Model
     public function observations(): HasMany
     {
         return $this->hasMany(CameraEventObservation::class);
+    }
+
+    /** @return HasMany<CameraEventImage, $this> */
+    public function images(): HasMany
+    {
+        return $this->hasMany(CameraEventImage::class);
     }
 }

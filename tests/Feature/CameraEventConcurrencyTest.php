@@ -6,8 +6,8 @@ use App\Models\Camera;
 use App\Models\CameraEvent;
 use App\Models\CameraEventSource;
 use App\Services\CameraEvents\CameraEventIngestion;
+use App\Services\CameraEvents\Images\CameraEventImageStore;
 use App\Services\CameraEvents\IngestionResult;
-use App\Services\CameraEventSnapshotStore;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -45,7 +45,7 @@ class CameraEventConcurrencyTest extends TestCase
         DB::setDefaultConnection('phase3');
         $this->artisan('migrate', ['--force' => true])->assertSuccessful();
         Http::preventStrayRequests();
-        Http::fake(['http://camera.test/*' => Http::response('second-test-frame', 200, ['Content-Type' => 'image/jpeg'])]);
+        Http::fake(['http://camera.test/*' => Http::response(file_get_contents(base_path('tests/Fixtures/scene.jpg')), 200, ['Content-Type' => 'image/jpeg'])]);
     }
 
     protected function tearDown(): void
@@ -147,7 +147,7 @@ class CameraEventConcurrencyTest extends TestCase
             $this->assertSame(IngestionResult::Ignored, $this->ingest($source, $at->addSeconds(6)));
             $this->assertDatabaseCount('camera_events', 2);
             $this->assertDatabaseCount('jobs', 1);
-            Storage::disk('local')->assertExists(app(CameraEventSnapshotStore::class)->path($newOwner->id));
+            Storage::disk('local')->assertExists(app(CameraEventImageStore::class)->path($newOwner->id, 'fallback_snapshot'));
         } finally {
             $process->stop();
         }
@@ -169,7 +169,76 @@ class CameraEventConcurrencyTest extends TestCase
             $this->assertStringContainsString('Unavailable', $process->getOutput());
             $this->assertSame('failed', $event->fresh()->ingestion_status);
             $this->assertDatabaseEmpty('jobs');
-            Storage::disk('local')->assertMissing(app(CameraEventSnapshotStore::class)->path($event->id));
+            Storage::disk('local')->assertMissing(app(CameraEventImageStore::class)->path($event->id, 'fallback_snapshot'));
+        } finally {
+            $process->stop();
+        }
+    }
+
+    public function test_crash_after_archive_rename_rolls_back_metadata_and_reconciliation_removes_the_jpeg(): void
+    {
+        $source = $this->source('cgi');
+        $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
+        [$process] = $this->startCapture($source, $at, 'crashed-after-publication', pause: 'published');
+
+        try {
+            $event = CameraEvent::sole();
+            $path = app(CameraEventImageStore::class)->path($event->id, 'fallback_snapshot');
+            Storage::disk('local')->assertExists($path);
+            $this->assertSame('capturing', $event->ingestion_status);
+            $this->assertDatabaseEmpty('camera_event_images');
+            $this->assertDatabaseEmpty('jobs');
+
+            $process->stop(0, 9);
+            $this->travelTo($at->addMinutes(2));
+            $this->artisan('camera-events:reconcile')->expectsOutputToContain('Reconciled 1')->assertSuccessful();
+
+            Storage::disk('local')->assertMissing($path);
+            $this->assertSame('failed', $event->fresh()->ingestion_status);
+            $this->assertDatabaseEmpty('camera_event_images');
+            $this->assertDatabaseEmpty('jobs');
+        } finally {
+            $process->stop();
+        }
+    }
+
+    public function test_retention_defers_to_a_file_lock_owned_by_an_independent_process(): void
+    {
+        $event = CameraEvent::factory()->create(['status' => 'completed', 'uses_image_archive' => true, 'image_cleanup' => 'history']);
+        $path = app(CameraEventImageStore::class)->path($event->id, 'overview');
+        Storage::disk('local')->put($path . '.part', 'interrupted archive write');
+
+        $script = <<<'PHP_CODE'
+            require 'vendor/autoload.php';
+            $app = require 'bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            config(['filesystems.disks.local.root' => $argv[1], 'database.connections.pgsql.search_path' => $argv[3]]);
+            $event = App\Models\CameraEvent::findOrFail((int) $argv[2]);
+            $app->make(App\Services\CameraEventSnapshotStore::class)
+                ->withCaptureLock($event->id, static function (): bool {
+                    fwrite(STDOUT, "LOCKED\n");
+                    fflush(STDOUT);
+                    stream_get_contents(STDIN);
+
+                    return true;
+                });
+            PHP_CODE;
+        $input = new InputStream;
+        $process = (new Process([PHP_BINARY, '-r', $script, $this->storageRoot, (string) $event->id, $this->schema], base_path(), [
+            'APP_ENV' => 'testing', 'DB_CONNECTION' => 'pgsql', 'DB_DATABASE' => 'testing', 'DB_URL' => '',
+        ]))->setInput($input)->setTimeout(15);
+        $process->start();
+
+        try {
+            $this->assertTrue($process->waitUntil(fn (string $type, string $output): bool => str_contains($output, 'LOCKED')));
+            $this->artisan('camera-events:reconcile')->assertSuccessful();
+            $this->assertModelExists($event);
+            Storage::disk('local')->assertExists($path . '.part');
+            $input->close();
+            $this->assertSame(0, $process->wait(), $process->getErrorOutput());
+            $this->artisan('camera-events:reconcile')->assertSuccessful();
+            $this->assertModelMissing($event);
+            Storage::disk('local')->assertMissing($path . '.part');
         } finally {
             $process->stop();
         }
@@ -226,6 +295,8 @@ class CameraEventConcurrencyTest extends TestCase
             };
             if ($pause === 'transaction') {
                 App\Models\CameraEventObservation::created($wait);
+            } elseif ($pause === 'published') {
+                App\Models\CameraEventImage::created($wait);
             } elseif ($pause === 'none') {
                 fwrite(STDOUT, "STARTED\n");
                 fflush(STDOUT);
@@ -236,7 +307,7 @@ class CameraEventConcurrencyTest extends TestCase
                     $wait();
                 }
 
-                return Illuminate\Support\Facades\Http::response('first-test-frame', (int) $fail ? 500 : 200, ['Content-Type' => 'image/jpeg']);
+                return Illuminate\Support\Facades\Http::response(file_get_contents(base_path('tests/Fixtures/scene.jpg')), (int) $fail ? 500 : 200, ['Content-Type' => 'image/jpeg']);
             }]);
             $input = ['event_type' => 'ivs', 'source_rule_code' => 'line', 'source_channel' => 13];
             if ($requestId !== '') {

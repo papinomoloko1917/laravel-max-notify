@@ -5,11 +5,16 @@ FROM php:8.5-fpm-bookworm AS php-base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
+        fonts-dejavu-core \
+        libfreetype6-dev \
+        libjpeg62-turbo-dev \
+        libpng-dev \
         libicu-dev \
         libpq-dev \
         libzip-dev \
         unzip \
-    && docker-php-ext-install -j1 bcmath intl pcntl pdo_pgsql zip \
+    && docker-php-ext-configure gd --with-jpeg --with-freetype \
+    && docker-php-ext-install -j1 bcmath gd intl pcntl pdo_pgsql zip \
     && rm -rf /var/lib/apt/lists/*
 
 COPY docker/8.5/certificates/*.crt /usr/local/share/ca-certificates/

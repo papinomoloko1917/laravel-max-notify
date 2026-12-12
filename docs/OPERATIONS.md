@@ -94,3 +94,14 @@ The webhook captures one JPEG before queuing the MAX job. HTTP `503 Snapshot una
 ```
 
 The scheduler runs reconciliation every minute. A capture lease lasts at least 60 seconds and at least 30 seconds longer than the configured Dahua timeout. Reconciliation marks overdue captures as failed and cleans only the JPEG path belonging to each such event. Failed file cleanup is retried and excluded from manual and scheduled retention until successful. Protection requires `app`, `queue` and `scheduler` to share local storage with working POSIX locks. Preserve the private `camera-event-snapshots/` directory and the fixed lock files under `camera-event-capture-locks/` while the application is running. Captures without Phase 3 state and MAX jobs with uncertain send outcome still require operator investigation. [IVS flow](IVS_EVENT_FLOW.md)
+
+
+## Private image retention
+
+```bash
+./vendor/bin/sail artisan camera-event-images:stats
+./vendor/bin/sail artisan camera-events:prune --dry-run
+./vendor/bin/sail artisan camera-events:reconcile --dry-run
+```
+
+`CAMERA_EVENT_IMAGE_RETENTION_DAYS=30` controls the archive independently of event history. The daily prune also checks unreferenced archive files with generated names. Manual processed-history removal uses the same file cleanup. An interrupted delete leaves an intent in PostgreSQL for scheduler reconciliation. Preserve `camera-event-images/`, the legacy temporary directory and the fixed lock files while app, queue and scheduler share the volume. Phase 4 archives survive MAX success and failure. Partially sent MAX jobs retain the existing single-attempt policy. [Image lifecycle](IMAGE_PROCESSING.md)

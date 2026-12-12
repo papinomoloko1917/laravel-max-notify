@@ -4,11 +4,19 @@ namespace App\Jobs;
 
 use App\Models\Camera;
 use App\Models\CameraEvent;
+use App\Services\CameraEvents\Images\CameraEventImageComposer;
+use App\Services\CameraEvents\Images\CameraEventImageProcessor;
+use App\Services\CameraEvents\Images\CameraEventImageValidator;
 use App\Services\CameraEventSnapshotStore;
 use App\Services\MaxClient;
 use App\Services\MaxNotificationMessage;
+use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
 use Throwable;
 
 class ProcessCameraEvent implements ShouldQueue
@@ -40,20 +48,30 @@ class ProcessCameraEvent implements ShouldQueue
         MaxClient $maxClient,
         MaxNotificationMessage $notificationMessage,
     ): void {
+        $cameraEvent = CameraEvent::find($this->cameraEventId);
         try {
-            $this->process($snapshotStore, $maxClient, $notificationMessage);
+            if ($cameraEvent === null) {
+                throw (new ModelNotFoundException)->setModel(CameraEvent::class, $this->cameraEventId);
+            }
+            $this->process($cameraEvent, $snapshotStore, $maxClient, $notificationMessage);
+        } catch (RequestException $exception) {
+            // Keep the HTTP status in queue diagnostics without response contents or an upload URL.
+            throw new RequestException(new Response(new PsrResponse($exception->response->status())));
+        } catch (ConnectionException) {
+            throw new ConnectionException('MAX connection failed.');
         } finally {
-            $snapshotStore->delete($this->cameraEventId);
+            if ($cameraEvent?->uses_image_archive !== true) {
+                $snapshotStore->delete($this->cameraEventId);
+            }
         }
     }
 
     private function process(
+        CameraEvent $cameraEvent,
         CameraEventSnapshotStore $snapshotStore,
         MaxClient $maxClient,
         MaxNotificationMessage $notificationMessage,
     ): void {
-        $cameraEvent = CameraEvent::findOrFail($this->cameraEventId);
-
         $camera = Camera::query()
             ->with('clients')
             ->whereKey($this->cameraId)
@@ -95,7 +113,17 @@ class ProcessCameraEvent implements ShouldQueue
             'recipients_total' => $clients->count(),
         ]);
 
-        $jpeg = $snapshotStore->get($this->cameraEventId);
+        $jpeg = $cameraEvent->uses_image_archive
+            ? app(CameraEventImageProcessor::class)->prepare($cameraEvent)
+            : $snapshotStore->get($this->cameraEventId);
+        if (! $cameraEvent->uses_image_archive) {
+            $info = app(CameraEventImageValidator::class)->validate($jpeg);
+            if ($info['width'] > 7680 || $info['height'] > 7680) {
+                $jpeg = app(CameraEventImageComposer::class)->compose([[
+                    'kind' => 'fallback_snapshot', 'width' => $info['width'], 'height' => $info['height'], 'bytes' => $jpeg,
+                ]], '');
+            }
+        }
 
         $uploadUrl = $maxClient->createImageUploadUrl();
 
@@ -126,9 +154,11 @@ class ProcessCameraEvent implements ShouldQueue
 
     public function failed(?Throwable $exception): void
     {
-        app(CameraEventSnapshotStore::class)->delete($this->cameraEventId);
-
         $cameraEvent = CameraEvent::find($this->cameraEventId);
+
+        if ($cameraEvent?->uses_image_archive !== true) {
+            app(CameraEventSnapshotStore::class)->delete($this->cameraEventId);
+        }
 
         if ($cameraEvent === null) {
             return;

@@ -101,7 +101,7 @@ test('the legacy GET webhook uses the linked Digest connection before queue disp
             return Http::response('', 401, ['WWW-Authenticate' => 'Digest realm="test", nonce="test-nonce", algorithm=MD5, qop="auth"']);
         }
 
-        return Http::response('event-jpeg', 200, ['Content-Type' => 'image/jpeg']);
+        return Http::response(file_get_contents(base_path('tests/Fixtures/scene.jpg')), 200, ['Content-Type' => 'image/jpeg']);
     });
 
     $this->get(route('dahua.webhook', ['camera' => $camera->id, 'token' => $camera->webhook_token, 'event' => 'ivs', 'channel' => 3, 'rule' => 'perimeter']))
@@ -124,7 +124,7 @@ test('the legacy GET webhook uses the linked Digest connection before queue disp
         ])));
     Queue::assertPushed(ProcessCameraEvent::class, 1);
     $event = $camera->cameraEvents()->sole();
-    Storage::disk('local')->assertExists("camera-event-snapshots/{$event->id}.jpg");
+    Storage::disk('local')->assertExists("camera-event-images/{$event->id}/fallback_snapshot.jpg");
 });
 
 test('an invalid linked Dahua device fails without falling back to legacy credentials', function (array $invalid) {

@@ -47,7 +47,7 @@ jobs:
         with:
           php-version: '8.5'
           tools: composer:v2
-          extensions: bcmath, curl, dom, fileinfo, intl, mbstring, pdo_pgsql, xml, zip
+          extensions: bcmath, curl, dom, fileinfo, gd, intl, mbstring, pdo_pgsql, xml, zip
           coverage: none
 
       - name: Setup Node
@@ -61,6 +61,13 @@ jobs:
           composer install --no-interaction --prefer-dist
           composer check-platform-reqs
           php -r 'exit(extension_loaded("intl") && extension_loaded("pdo_pgsql") ? 0 : 1);'
+
+      - name: Check JPEG and platform support
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          php --ri gd
+          php tests/Fixtures/check-gd.php
 
       - name: Prepare test database
         run: |

@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 test('phase 2 data survives the upgrade and rollback without fabricated observations', function () {
-    $this->artisan('migrate:rollback', ['--step' => 3, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 4, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(19);
 
     $device = DahuaDevice::factory()->create(['snapshot_password' => 'test-device-secret']);
@@ -34,7 +34,11 @@ test('phase 2 data survives the upgrade and rollback without fabricated observat
     $before = $snapshot();
     $key = config('app.key');
 
-    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+    $this->artisan('migrate', ['--force' => true, '--path' => [
+        'database/migrations/2026_12_12_120000_create_camera_event_sources_table.php',
+        'database/migrations/2026_12_12_120001_create_camera_event_observations_table.php',
+        'database/migrations/2026_12_12_120002_add_camera_event_ingestion_state.php',
+    ]])->assertSuccessful();
 
     expect(DB::table('migrations')->count())->toBe(22)
         ->and($snapshot())->toBe($before)

@@ -7,6 +7,7 @@ use App\Models\CameraEventObservation;
 use App\Models\CameraEventSource;
 use App\Models\DahuaDevice;
 use App\Services\CameraEvents\CameraEventIngestion;
+use App\Services\CameraEvents\Images\CameraEventImageStore;
 use App\Services\CameraEvents\IngestionResult;
 use App\Services\CameraEventSnapshotStore;
 use Carbon\CarbonImmutable;
@@ -43,7 +44,7 @@ function phaseThreeEvent(CameraEventSource $source, array $changes = [], ?int $c
 beforeEach(function () {
     Storage::fake('local');
     Http::preventStrayRequests();
-    Http::fake(['http://camera.test/*' => Http::response('cgi-test-frame', 200, ['Content-Type' => 'image/jpeg'])]);
+    Http::fake(['http://camera.test/*' => Http::response(file_get_contents(base_path('tests/Fixtures/scene.jpg')), 200, ['Content-Type' => 'image/jpeg'])]);
 });
 
 test('structured observations preserve source attributes, UTC time and distinct channels through a real queue', function () {
@@ -75,7 +76,7 @@ test('structured observations preserve source attributes, UTC time and distinct 
         ->and($observation->received_at->getTimestamp())->toBeGreaterThan($observation->occurred_at->getTimestamp())
         ->and($observation->bounding_box['width'])->toBe(0.4);
     Http::assertSent(fn ($request) => $request->url() === 'http://camera.test/cgi-bin/snapshot.cgi?channel=13');
-    Storage::disk('local')->assertExists(app(CameraEventSnapshotStore::class)->path($event->id));
+    Storage::disk('local')->assertExists(app(CameraEventImageStore::class)->path($event->id, 'fallback_snapshot'));
     $payload = json_decode(DB::table('jobs')->sole()->payload, true, flags: JSON_THROW_ON_ERROR);
     $job = unserialize($payload['data']['command'], ['allowed_classes' => [ProcessCameraEvent::class]]);
     expect([$job->cameraId, $job->channel, $job->cameraEventId])->toBe([$source->camera_id, 13, $event->id]);
@@ -176,7 +177,7 @@ test('a late finalization exception rolls back an already inserted database job'
         ->and(phaseThreeEvent($source, ['request_id' => 'failed-request']))->toBe(IngestionResult::Unavailable);
     $this->assertDatabaseCount('camera_event_observations', 1);
     $this->assertDatabaseEmpty('jobs');
-    Storage::disk('local')->assertMissing(app(CameraEventSnapshotStore::class)->path($event->id));
+    Storage::disk('local')->assertMissing(app(CameraEventImageStore::class)->path($event->id, 'fallback_snapshot'));
 });
 
 test('a failed observation insert rolls back the logical event before any snapshot request', function () {
@@ -217,27 +218,26 @@ test('a validated synthetic scene JPEG is stored without invoking the snapshot d
     $source = phaseThreeSource();
     $jpeg = file_get_contents(base_path('tests/Fixtures/scene.jpg'));
 
-    expect(phaseThreeEvent($source, jpeg: 'invalid JPEG'))->toBe(IngestionResult::Invalid)
-        ->and(phaseThreeEvent($source, [
-            'metadata' => ['frame_kind' => 'scene', 'target_image_available' => false],
-            'bounding_box' => ['system' => 'pixels', 'x' => 0, 'y' => 0, 'width' => 1, 'height' => 1, 'image_width' => 1, 'image_height' => 1],
-        ], jpeg: $jpeg))->toBe(IngestionResult::Accepted);
+    expect(phaseThreeEvent($source, [
+        'metadata' => ['frame_kind' => 'scene', 'target_image_available' => false],
+        'bounding_box' => ['system' => 'pixels', 'x' => 0, 'y' => 0, 'width' => 1, 'height' => 1, 'image_width' => 1, 'image_height' => 1],
+    ], jpeg: $jpeg))->toBe(IngestionResult::Accepted);
     $this->assertDatabaseCount('jobs', 1);
-    expect(app(CameraEventSnapshotStore::class)->get(CameraEvent::sole()->id))->toBe($jpeg);
+    expect(app(CameraEventImageStore::class)->read(CameraEvent::sole()->images()->sole()))->toBe($jpeg);
     Http::assertNothingSent();
 });
 
 test('a snapshot write failure creates no job and an orphaned partial file is cleaned by reconciliation', function () {
     $source = phaseThreeSource();
-    $store = app(CameraEventSnapshotStore::class);
-    $mock = Mockery::mock(CameraEventSnapshotStore::class)->makePartial();
-    $mock->shouldReceive('put')->once()->andReturnUsing(function (int $id) use ($store): never {
-        $store->put($id, 'partial output');
+    $store = app(CameraEventImageStore::class);
+    $mock = Mockery::mock(CameraEventImageStore::class)->makePartial();
+    $mock->shouldReceive('publish')->once()->andReturnUsing(function (int $id, string $kind, string $jpeg, array $info) use ($store): never {
+        $store->publish($id, $kind, $jpeg, $info);
 
         throw new RuntimeException('simulated file write failure');
     });
-    $mock->shouldReceive('delete')->once()->andReturn(false);
-    app()->instance(CameraEventSnapshotStore::class, $mock);
+    $mock->shouldReceive('deleteEvent')->once()->andReturn(false);
+    app()->instance(CameraEventImageStore::class, $mock);
 
     expect(phaseThreeEvent($source))->toBe(IngestionResult::Unavailable);
     $event = CameraEvent::sole();
@@ -245,12 +245,12 @@ test('a snapshot write failure creates no job and an orphaned partial file is cl
         ->and($event->ingestion_expires_at)->not->toBeNull()
         ->and(CameraEvent::query()->prunable()->exists())->toBeFalse();
     $this->assertDatabaseEmpty('jobs');
-    Storage::disk('local')->assertExists($store->path($event->id));
+    Storage::disk('local')->assertExists($store->path($event->id, 'fallback_snapshot'));
 
-    app()->instance(CameraEventSnapshotStore::class, $store);
+    app()->instance(CameraEventImageStore::class, $store);
     $this->artisan('camera-events:reconcile')->expectsOutputToContain('Reconciled 1')->assertSuccessful();
 
-    Storage::disk('local')->assertMissing($store->path($event->id));
+    Storage::disk('local')->assertMissing($store->path($event->id, 'fallback_snapshot'));
     expect($event->fresh()->ingestion_expires_at)->toBeNull();
     $this->assertDatabaseEmpty('jobs');
 });

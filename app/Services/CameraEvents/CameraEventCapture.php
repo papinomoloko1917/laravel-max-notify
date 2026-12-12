@@ -5,6 +5,10 @@ namespace App\Services\CameraEvents;
 use App\Jobs\ProcessCameraEvent;
 use App\Models\Camera;
 use App\Models\CameraEvent;
+use App\Models\CameraEventObservation;
+use App\Services\CameraEvents\Images\CameraEventImages;
+use App\Services\CameraEvents\Images\CameraEventImageStore;
+use App\Services\CameraEvents\Images\CameraEventImageValidator;
 use App\Services\CameraEventSnapshotStore;
 use App\Services\DahuaClient;
 use App\Services\DahuaOrigin;
@@ -23,27 +27,61 @@ final readonly class CameraEventCapture
     public function __construct(
         private DahuaClient $dahua,
         private CameraEventSnapshotStore $snapshots,
+        private CameraEventImageStore $archive,
+        private CameraEventImageValidator $validator,
     ) {}
 
-    public function capture(Camera $camera, CameraEvent $event, ?string $jpeg): IngestionResult
+    public function capture(Camera $camera, CameraEvent $event, CameraEventObservation $observation, CameraEventImages $images): IngestionResult
     {
         try {
-            $jpeg ??= $this->fetchSnapshot($camera, $event->channel);
+            $metadata = $observation->metadata ?? [];
+            $frames = [];
+            foreach (['overview' => $images->overview, 'target' => $images->target] as $kind => $bytes) {
+                if ($bytes === null) {
+                    continue;
+                }
 
-            $finalized = $this->snapshots->withCaptureLock($event->id, function () use ($camera, $event, $jpeg): bool {
-                $current = CameraEvent::find($event->id);
+                try {
+                    $frames[$kind] = [$bytes, $this->validator->validate($bytes)];
+                } catch (UnexpectedValueException $exception) {
+                    $metadata['image_rejections'][$kind] = $exception->getMessage();
+                    Log::warning('Camera event image rejected', [
+                        'camera_event_id' => $event->id, 'kind' => $kind, 'reason' => $exception->getMessage(),
+                    ]);
+                }
+            }
+
+            if ($frames === []) {
+                $jpeg = $this->fetchSnapshot($camera, $event->channel);
+                // DahuaClient already completed strict decoding and freed the raster.
+                $frames['fallback_snapshot'] = [$jpeg, $this->validator->inspect($jpeg)];
+            }
+
+            $finalized = $this->snapshots->withCaptureLock($event->id, function () use ($camera, $event, $observation, $frames, $metadata): bool {
+                $current = CameraEvent::query()->useWritePdo()->find($event->id);
                 if (! $this->ownsCapture($current)) {
                     return false;
                 }
 
-                $this->snapshots->put($event->id, $jpeg);
+                $records = [];
+                foreach ($frames as $kind => [$bytes, $info]) {
+                    $records[] = $info + [
+                        'kind' => $kind,
+                        'camera_event_observation_id' => $observation->id,
+                        'storage_path' => $this->archive->publish($event->id, $kind, $bytes, $info),
+                    ];
+                }
 
-                return DB::transaction(function () use ($camera, $event): bool {
+                return DB::transaction(function () use ($camera, $event, $observation, $records, $metadata): bool {
                     $current = CameraEvent::query()->lockForUpdate()->find($event->id);
                     if ($current === null || ! $this->ownsCapture($current)) {
                         return false;
                     }
 
+                    $current->images()->createMany($records);
+                    if ($metadata !== $observation->metadata) {
+                        $observation->update(['metadata' => $metadata]);
+                    }
                     $current->update(['ingestion_status' => 'queued', 'ingestion_expires_at' => null]);
 
                     $queue = Queue::connection('database');
@@ -109,7 +147,7 @@ final readonly class CameraEventCapture
                     return $event->ingestion_status === 'failed';
                 });
 
-                if (! $cleanup || ! $this->snapshots->delete($eventId)) {
+                if (! $cleanup || ! $this->archive->deleteEvent($eventId) || ! $this->snapshots->delete($eventId)) {
                     return false;
                 }
 

@@ -138,7 +138,7 @@ class ProcessCameraEventTest extends TestCase
 
         Http::preventStrayRequests();
 
-        $jpeg = 'fake-jpeg-content';
+        $jpeg = file_get_contents(base_path('tests/Fixtures/scene.jpg'));
         $uploadUrl = 'https://upload.test/image?key=test';
         $mediaToken = 'test-media-token';
         $notificationText = "🚨 Обнаружен транспорт\n\n📍 Въезд центральный\n🕒 12.10 19:37:42 МСК";
@@ -314,9 +314,9 @@ class ProcessCameraEventTest extends TestCase
         $this->assertSnapshotWasDeleted(999999);
     }
 
-    private function storeSnapshot(int $cameraEventId, string $jpeg = 'fake-jpeg-content'): void
+    private function storeSnapshot(int $cameraEventId, ?string $jpeg = null): void
     {
-        app(CameraEventSnapshotStore::class)->put($cameraEventId, $jpeg);
+        app(CameraEventSnapshotStore::class)->put($cameraEventId, $jpeg ?? file_get_contents(base_path('tests/Fixtures/scene.jpg')));
     }
 
     private function assertSnapshotWasDeleted(int $cameraEventId): void

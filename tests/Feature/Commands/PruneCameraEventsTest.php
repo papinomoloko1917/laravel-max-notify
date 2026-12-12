@@ -4,11 +4,19 @@ namespace Tests\Feature\Commands;
 
 use App\Models\CameraEvent;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class PruneCameraEventsTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('local');
+    }
 
     public function test_it_prunes_only_processed_events_older_than_retention_period(): void
     {

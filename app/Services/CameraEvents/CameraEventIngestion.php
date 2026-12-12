@@ -4,7 +4,10 @@ namespace App\Services\CameraEvents;
 
 use App\Models\Camera;
 use App\Models\CameraEvent;
+use App\Models\CameraEventObservation;
 use App\Models\CameraEventSource;
+use App\Services\CameraEvents\Images\CameraEventImages;
+use App\Services\CameraEvents\Images\ImagePolicy;
 use App\Services\NotificationWindow;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -27,10 +30,20 @@ final readonly class CameraEventIngestion
         CarbonImmutable $receivedAt,
         ?int $expectedCameraId = null,
         ?string $jpeg = null,
+        ?CameraEventImages $images = null,
     ): IngestionResult {
+        if ($jpeg !== null && $images !== null) {
+            return IngestionResult::Invalid;
+        }
+        $images ??= new CameraEventImages(overview: $jpeg);
+
         try {
+            if (strlen($images->overview ?? '') + strlen($images->target ?? '') > ImagePolicy::limit('max_total_input_bytes')) {
+                return IngestionResult::Invalid;
+            }
+
             $reservation = DB::transaction(
-                fn () => $this->reserve($sourceId, $input, $receivedAt, $expectedCameraId, $jpeg),
+                fn () => $this->reserve($sourceId, $input, $receivedAt, $expectedCameraId, $images),
             );
         } catch (ValidationException) {
             return IngestionResult::Invalid;
@@ -47,21 +60,21 @@ final readonly class CameraEventIngestion
             return $reservation;
         }
 
-        [$camera, $event] = $reservation;
+        [$camera, $event, $observation] = $reservation;
 
-        return $this->capture->capture($camera, $event, $jpeg);
+        return $this->capture->capture($camera, $event, $observation, $images);
     }
 
     /**
      * @param  array<string, mixed>  $input
-     * @return array{Camera, CameraEvent}|IngestionResult
+     * @return array{Camera, CameraEvent, CameraEventObservation}|IngestionResult
      */
     private function reserve(
         int $sourceId,
         array $input,
         CarbonImmutable $receivedAt,
         ?int $expectedCameraId,
-        ?string $jpeg,
+        CameraEventImages $images,
     ): array|IngestionResult {
         $cameraId = CameraEventSource::query()->whereKey($sourceId)->first(['camera_id'])?->camera_id;
         if ($cameraId === null || ($expectedCameraId !== null && $cameraId !== $expectedCameraId)) {
@@ -76,14 +89,14 @@ final readonly class CameraEventIngestion
         }
 
         $legacy = $source->transport === 'legacy_webhook';
-        $normalized = NormalizedCameraEvent::from($input, $receivedAt, $legacy, providedJpeg: $jpeg !== null);
-        if ($jpeg !== null && ($legacy || ! $this->validSyntheticJpeg($jpeg))) {
+        if ($legacy && ($images->overview !== null || $images->target !== null || $images->boxOverviewSha256 !== null)) {
             return IngestionResult::Invalid;
         }
+        $normalized = NormalizedCameraEvent::from($input, $receivedAt, $legacy, $images);
 
         $fingerprint = null;
         if ($normalized->requestId !== null) {
-            $fingerprint = $normalized->fingerprint($jpeg);
+            $fingerprint = $normalized->fingerprint($images);
             $previous = $source->observations()->with('cameraEvent')->where('request_id', $normalized->requestId)->first();
             if ($previous !== null) {
                 if ($previous->request_fingerprint !== $fingerprint) {
@@ -133,10 +146,11 @@ final readonly class CameraEventIngestion
             'rule' => $normalized->rule,
             'rule_title' => $rule->title ?? $normalized->rule,
             'ingestion_status' => 'capturing',
+            'uses_image_archive' => true,
             'ingestion_expires_at' => CarbonImmutable::now()->addSeconds(max(60, (int) config('services.dahua.timeout') + 30)),
         ]);
 
-        $event->observations()->create($normalized->observation + [
+        $observation = $event->observations()->create($normalized->observation + [
             'camera_event_source_id' => $source->id,
             'source_name' => $source->name,
             'transport' => $source->transport,
@@ -154,7 +168,7 @@ final readonly class CameraEventIngestion
             ])->update(['camera_event_id' => $event->id]);
         }
 
-        return [$camera, $event];
+        return [$camera, $event, $observation];
     }
 
     private function claimLegacy(int $sourceId, int $channel, string $rule): bool
@@ -168,16 +182,5 @@ final readonly class CameraEventIngestion
                 SET expires_at = EXCLUDED.expires_at, camera_event_id = NULL
                 WHERE camera_event_legacy_claims.expires_at <= ?
             SQL, [$sourceId, $channel, $rule, $now->addSeconds(5)->format('Y-m-d H:i:s.uP'), $now->format('Y-m-d H:i:s.uP')]) === 1;
-    }
-
-    private function validSyntheticJpeg(string $jpeg): bool
-    {
-        if (strlen($jpeg) > 10 * 1024 * 1024 || ! str_ends_with($jpeg, "\xFF\xD9")) {
-            return false;
-        }
-
-        $image = @getimagesizefromstring($jpeg);
-
-        return $image !== false && $image[2] === IMAGETYPE_JPEG && $image[0] > 0 && $image[1] > 0;
     }
 }

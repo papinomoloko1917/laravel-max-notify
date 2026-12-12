@@ -2,6 +2,9 @@
 
 use App\Models\CameraEvent;
 use App\Models\CameraEventSource;
+use App\Models\CameraEventImage;
+use App\Services\CameraEvents\Images\CameraEventImageRetention;
+use App\Services\CameraEvents\Images\CameraEventImageStore;
 use Flux\Flux;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Livewire\Attributes\Computed;
@@ -42,7 +45,10 @@ new #[Title('История событий')] class extends Component
             return null;
         }
 
-        return CameraEvent::with(['observations' => fn ($query) => $query->orderBy('id')])->find($this->selectedEventId);
+        return CameraEvent::with([
+            'observations' => fn ($query) => $query->orderBy('id'),
+            'images.observation:id,received_at',
+        ])->find($this->selectedEventId);
     }
 
     public function showDetails(int $eventId): void
@@ -54,9 +60,12 @@ new #[Title('История событий')] class extends Component
 
     public function clearProcessedHistory(): void
     {
-        CameraEvent::query()
-            ->prunable()
-            ->delete();
+        $retention = app(CameraEventImageRetention::class);
+        CameraEvent::query()->prunable()
+            ->select('id')
+            ->eachById(function (CameraEvent $event) use ($retention): void {
+                $retention->remove($event->id, history: true, wait: true);
+            }, count: 100);
 
         $this->selectedEventId = null;
         $this->resetPage();
@@ -263,6 +272,41 @@ new #[Title('История событий')] class extends Component
                     @empty
                         <flux:text>Источник неизвестен. Сведения о наблюдениях не предоставлены.</flux:text>
                     @endforelse
+                </div>
+
+                <div class="space-y-3">
+                    <flux:heading size="sm">Изображения</flux:heading>
+                    @if ($this->selectedEvent->image_cleanup !== null)
+                        <flux:text>Архив очищается.</flux:text>
+                    @elseif ($this->selectedEvent->images_removed_at !== null)
+                        <flux:text>Изображения удалены по сроку хранения.</flux:text>
+                    @else
+                        @forelse ($this->selectedEvent->images as $image)
+                            <div>
+                                <flux:heading size="sm">
+                                    {{ CameraEventImage::LABELS[$image->kind] }}
+                                    @if ($image->selected_for_max)
+                                        · Подготовлено для MAX
+                                    @endif
+                                </flux:heading>
+                                <flux:text>
+                                    {{ $image->width }} × {{ $image->height }} px · {{ number_format($image->size_bytes / 1024, 1, ',', ' ') }} КиБ
+                                    @if ($image->observation)
+                                        · Наблюдение #{{ $image->observation->id }}
+                                        · Получено {{ $image->observation->received_at->setTimezone(config('app.timezone'))->format('d.m.Y H:i:s') }}
+                                    @endif
+                                </flux:text>
+                                @if (app(CameraEventImageStore::class)->exists($image))
+                                    <a class="text-sm underline" target="_blank" rel="noopener noreferrer"
+                                        href="{{ route('events.images.show', [$this->selectedEvent, $image]) }}">Открыть JPEG</a>
+                                @else
+                                    <flux:text>Файл недоступен.</flux:text>
+                                @endif
+                            </div>
+                        @empty
+                            <flux:text>Архивных изображений нет.</flux:text>
+                        @endforelse
+                    @endif
                 </div>
 
                 <div class="flex">
