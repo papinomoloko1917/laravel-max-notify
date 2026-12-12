@@ -199,18 +199,18 @@ test('the worker sends one composite upload even with multiple recipients and pr
     $source->camera->clients()->attach(Client::factory()->count(2)->sequence(['max_chat_id' => 42], ['max_chat_id' => 43])->create());
     expect(phaseFourIngest($source, new CameraEventImages(syntheticEventJpeg(320, 180), syntheticEventJpeg(120, 120, 'target'))))->toBe(IngestionResult::Accepted);
     $event = CameraEvent::sole();
-    config(['services.max.base_url' => 'https://max.test', 'services.max.token' => 'synthetic-token']);
+    config(['services.max.base_url' => 'https://platform-api2.max.ru', 'services.max.token' => 'synthetic-token']);
     $sent = $uploads = 0;
     Http::fake([
-        'https://max.test/uploads*' => Http::response(['url' => 'https://upload.test/photo']),
-        'https://upload.test/photo' => function (Request $request) use (&$uploads, $event) {
+        'https://platform-api2.max.ru/uploads*' => Http::response(['url' => 'https://iu.oneme.ru/uploadImage']),
+        'https://iu.oneme.ru/uploadImage' => function (Request $request) use (&$uploads, $event) {
             $uploads++;
             $composite = $event->images()->where('kind', 'composite')->sole();
             expect($request->hasFile('data', app(CameraEventImageStore::class)->read($composite), 'snapshot.jpg'))->toBeTrue();
 
             return Http::response(['photos' => [['token' => 'mocked-media']]]);
         },
-        'https://max.test/messages*' => function (Request $request) use (&$sent, $failSecond) {
+        'https://platform-api2.max.ru/messages*' => function (Request $request) use (&$sent, $failSecond) {
             $sent++;
             expect($request->data()['attachments'])->toBe([['type' => 'image', 'payload' => ['token' => 'mocked-media']]]);
 

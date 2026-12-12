@@ -18,10 +18,10 @@ class MaxClientTest extends TestCase
     {
         Http::preventStrayRequests();
 
-        config(['services.max.base_url' => 'https://max.test']);
+        config(['services.max.base_url' => 'https://platform-api2.max.ru']);
 
         Http::fake([
-            'https://max.test/me' => Http::response([
+            'https://platform-api2.max.ru/me' => Http::response([
                 'user_id' => 12345,
                 'name' => 'Notify Bot',
                 'username' => 'notify_bot',
@@ -39,7 +39,7 @@ class MaxClientTest extends TestCase
 
         Http::assertSent(
             fn (Request $request): bool => $request->method() === 'GET'
-                && $request->url() === 'https://max.test/me'
+                && $request->url() === 'https://platform-api2.max.ru/me'
                 && $request->hasHeader('Authorization', 'candidate-token'),
         );
     }
@@ -48,10 +48,10 @@ class MaxClientTest extends TestCase
     {
         Http::preventStrayRequests();
 
-        config(['services.max.base_url' => 'https://max.test']);
+        config(['services.max.base_url' => 'https://platform-api2.max.ru']);
 
         Http::fake([
-            'https://max.test/me' => Http::response([
+            'https://platform-api2.max.ru/me' => Http::response([
                 'user_id' => 12345,
                 'name' => 'Not a bot',
                 'is_bot' => false,
@@ -68,13 +68,13 @@ class MaxClientTest extends TestCase
         Http::preventStrayRequests();
 
         config([
-            'services.max.base_url' => 'https://max.test',
+            'services.max.base_url' => 'https://platform-api2.max.ru',
             'services.max.token' => 'testToken',
         ]);
 
         Http::fake([
-            'https://max.test/uploads*' => Http::response(
-                ['url' => 'https://upload.test/image'],
+            'https://platform-api2.max.ru/uploads*' => Http::response(
+                ['url' => 'https://iu.oneme.ru/uploadImage'],
                 200,
             ),
         ]);
@@ -84,13 +84,13 @@ class MaxClientTest extends TestCase
         $uploadUrl = $client->createImageUploadUrl();
 
         $this->assertSame(
-            'https://upload.test/image',
+            'https://iu.oneme.ru/uploadImage',
             $uploadUrl,
         );
 
         Http::assertSent(
             fn (Request $request): bool => $request->method() === 'POST'
-                && $request->url() === 'https://max.test/uploads?type=image'
+                && $request->url() === 'https://platform-api2.max.ru/uploads?type=image'
                 && $request->hasHeader('Authorization', 'testToken'),
         );
     }
@@ -100,13 +100,13 @@ class MaxClientTest extends TestCase
         Http::preventStrayRequests();
 
         config([
-            'services.max.base_url' => 'https://max.test',
+            'services.max.base_url' => 'https://platform-api2.max.ru',
             'services.max.token' => 'testToken',
         ]);
 
         Http::fake([
-            'https://max.test/uploads*' => Http::response(
-                ['url' => 'https://upload.test/image'],
+            'https://platform-api2.max.ru/uploads*' => Http::response(
+                ['url' => 'https://iu.oneme.ru/uploadImage'],
                 401,
             ),
         ]);
@@ -123,13 +123,13 @@ class MaxClientTest extends TestCase
         Http::preventStrayRequests();
 
         config([
-            'services.max.base_url' => 'https://max.test',
+            'services.max.base_url' => 'https://platform-api2.max.ru',
             'services.max.token' => 'testToken',
         ]);
 
         Http::fake([
-            'https://max.test/uploads*' => Http::response(
-                ['test' => 'https://upload.test/image'],
+            'https://platform-api2.max.ru/uploads*' => Http::response(
+                ['test' => 'https://iu.oneme.ru/uploadImage'],
                 200,
             ),
         ]);
@@ -147,7 +147,7 @@ class MaxClientTest extends TestCase
 
         config(['services.max.token' => 'test_token']);
 
-        $uploadUrl = 'https://upload.test/image?key=test';
+        $uploadUrl = 'https://iu.oneme.ru/uploadImage?key=test';
 
         $jpegBytes = 'fake-jpeg-content';
 
@@ -185,13 +185,13 @@ class MaxClientTest extends TestCase
 
         config(['services.max.token' => 'test_token']);
 
-        $uploadUrl = 'https://upload.test/image?key=test';
+        $uploadUrl = 'https://iu.oneme.ru/uploadImage?key=test';
 
         $jpegBytes = 'fake-jpeg-content';
 
         Http::fake([
             $uploadUrl => Http::response(
-                ['test' => 'https://upload.test/image'],
+                ['test' => 'https://iu.oneme.ru/uploadImage'],
                 500,
             ),
         ]);
@@ -212,7 +212,7 @@ class MaxClientTest extends TestCase
 
         config(['services.max.token' => 'test_token']);
 
-        $uploadUrl = 'https://upload.test/image?key=test';
+        $uploadUrl = 'https://iu.oneme.ru/uploadImage?key=test';
 
         $jpegBytes = 'fake-jpeg-content';
 
@@ -238,7 +238,7 @@ class MaxClientTest extends TestCase
         Http::preventStrayRequests();
 
         config([
-            'services.max.base_url' => 'https://max.test',
+            'services.max.base_url' => 'https://platform-api2.max.ru',
             'services.max.token' => 'test_token',
         ]);
 
@@ -260,7 +260,7 @@ class MaxClientTest extends TestCase
         ];
 
         Http::fake([
-            'https://max.test/messages*' => Http::response([
+            'https://platform-api2.max.ru/messages*' => Http::response([
                 'message' => [
                     'body' => [
                         'mid' => $expectedMessageId,
@@ -281,7 +281,7 @@ class MaxClientTest extends TestCase
 
         Http::assertSent(
             fn (Request $request): bool => $request->method() === 'POST'
-                && $request->url() === 'https://max.test/messages?chat_id=12345'
+                && $request->url() === 'https://platform-api2.max.ru/messages?chat_id=12345'
                 && $request->hasHeader('Authorization', 'test_token')
                 && $request->isJson()
                 && $request->data() === $expectedBody,
@@ -293,12 +293,12 @@ class MaxClientTest extends TestCase
         Http::preventStrayRequests();
 
         config([
-            'services.max.base_url' => 'https://max.test',
+            'services.max.base_url' => 'https://platform-api2.max.ru',
             'services.max.token' => 'test_token',
         ]);
 
         Http::fake([
-            'https://max.test/messages*' => Http::response([], 500),
+            'https://platform-api2.max.ru/messages*' => Http::response([], 500),
         ]);
 
         $client = app(MaxClient::class);
@@ -317,12 +317,12 @@ class MaxClientTest extends TestCase
         Http::preventStrayRequests();
 
         config([
-            'services.max.base_url' => 'https://max.test',
+            'services.max.base_url' => 'https://platform-api2.max.ru',
             'services.max.token' => 'test_token',
         ]);
 
         Http::fake([
-            'https://max.test/messages*' => Http::response([
+            'https://platform-api2.max.ru/messages*' => Http::response([
                 'message' => [
                     'body' => [],
                 ],

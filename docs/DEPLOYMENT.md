@@ -152,7 +152,8 @@ nano .env.production
 - `APP_URL` — `https://<IP MiniPC>`;
 - `DAHUA_WEBHOOK_BASE_URL` — `http://<IP MiniPC>`;
 - `DB_PASSWORD` — отдельный длинный случайный пароль;
-- при необходимости имя БД и пользователя.
+- при необходимости имя БД и пользователя;
+- `DAHUA_ALLOWED_NETWORKS` — IP/CIDR оборудования, `DAHUA_ALLOWED_PORTS` — фактические CGI-порты. В `DAHUA_DENIED_NETWORKS` укажите внешние инфраструктурные назначения. [Политика и ограничения](NETWORK_SECURITY.md)
 
 Сгенерировать пароль PostgreSQL можно так:
 
@@ -333,19 +334,14 @@ docker compose --env-file .env.production -f compose.production.yaml exec app ph
 docker compose --env-file .env.production -f compose.production.yaml exec app php artisan schedule:list
 ```
 
-До сохранения реального MAX-токена отдельно проверьте TLS из контейнера очереди:
+Проверьте сохранённые сетевые назначения и конфигурацию MAX без HTTP-запросов:
 
 ```bash
-docker compose --env-file .env.production -f compose.production.yaml exec queue \
-  php artisan tinker --execute="dump(\Illuminate\Support\Facades\Http::get(config('services.max.base_url').'/me')->status());"
+docker compose --env-file .env.production -f compose.production.yaml exec app php artisan dahua:network-audit --json
+docker compose --env-file .env.production -f compose.production.yaml exec app php artisan dahua:network-audit --json --resolve
 ```
 
-Без токена ожидается HTTP-статус `401`. Он означает, что HTTPS-соединение и проверка сертификата состоялись, а MAX ожидаемо отклонил неаутентифицированный запрос. Ошибка `cURL error 60` означает, что образ собран без актуального доверенного CA. На чистом сервере повторите сборку без кеша и пересоздайте контейнеры:
-
-```bash
-docker compose --env-file .env.production -f compose.production.yaml build --no-cache
-docker compose --env-file .env.production -f compose.production.yaml up -d --force-recreate
-```
+В утверждённое окно проверьте MAX-токен из страницы настроек. Для HTTPS используйте доверенную CA в образе. При ошибке соединения проверьте DNS, маршрутизацию и установленные CA из окружения очереди. [Исходящие подключения](NETWORK_SECURITY.md)
 
 Затем выполните одно контролируемое Dahua-событие и убедитесь, что:
 
@@ -433,6 +429,20 @@ docker compose --env-file .env.production -f compose.production.yaml ps
 2. На время перехода закройте webhook и редактирование. Завершите текущие захваты, затем остановите app, прежний worker и scheduler. Примените добавочную миграцию из нового образа. Запускайте app, queue и scheduler одной версии с общим закрытым storage. Job Phase 4 использует архив, который worker Phase 3 прочитать не может. Worker Phase 4 читает оба формата.
 3. Проверьте `migrate:status`, `schedule:list`, `camera-event-images:stats` и `camera-events:prune --dry-run` перед открытием входа.
 4. При откате снова закройте вход. Дождитесь обработки новых archive jobs на версии Phase 4. Сохраните отдельный PostgreSQL dump и приватный volume с оригиналами и производными. Репетируйте `migrate:rollback --step=1 --force` на отдельной восстановленной базе. Эта операция удаляет метаданные Phase 4, а архивные файлы остаются на volume. Production-защита Laravel запрещает destructive rollback. Для смены схемы используйте проверенную восстановленную копию. Сохраняйте пары БД и storage согласованными. [Жизненный цикл изображений](IMAGE_PROCESSING.md)
+
+### Phase 5 — сетевая политика
+
+1. Сохраните действующие теги Phase 4 и закрытую копию окружения. До переключения подготовьте `DAHUA_ALLOWED_NETWORKS`, `DAHUA_ALLOWED_PORTS` и `DAHUA_DENIED_NETWORKS` в production-окружении. Укажите реальные адреса оборудования. `MAX_BASE_URL` должен указывать на `https://platform-api2.max.ru`.
+2. Соберите Phase 5 app и web под отдельным тегом. При работающей PostgreSQL выполните аудит из нового app-образа, оставляя прежний app и worker запущенными. Сначала проверьте без DNS, затем с `--resolve`, если устройства заданы именами.
+
+```bash
+docker compose --env-file .env.production -f compose.production.yaml build app web
+docker compose --env-file .env.production -f compose.production.yaml run --rm --no-deps app php artisan dahua:network-audit --json
+docker compose --env-file .env.production -f compose.production.yaml run --rm --no-deps app php artisan dahua:network-audit --json --resolve
+```
+
+3. Разберите все ошибки аудита и сверьте назначения активных камер с инвентарём. При пустом allowlist существующие webhook смогут пройти аутентификацию, но захват JPEG будет завершаться `503`. Аудит по DNS проверяет разрешение и политику, а доступность оборудования проверяется в согласованное окно.
+4. После согласования переключите app, web, queue и scheduler на один тег Phase 5. Проверьте состояние очереди и `migrate:status`. Контрольная точка A использует схему Phase 4 из 23 миграций. Если требуется возврат приложения, переключите прежние теги и окружение с общими БД и storage.
 
 ## 14. Обычные команды оператора
 

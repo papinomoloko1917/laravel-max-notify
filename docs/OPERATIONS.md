@@ -105,3 +105,10 @@ The scheduler runs reconciliation every minute. A capture lease lasts at least 6
 ```
 
 `CAMERA_EVENT_IMAGE_RETENTION_DAYS=30` controls the archive independently of event history. The daily prune also checks unreferenced archive files with generated names. Manual processed-history removal uses the same file cleanup. An interrupted delete leaves an intent in PostgreSQL for scheduler reconciliation. Preserve `camera-event-images/`, the legacy temporary directory and the fixed lock files while app, queue and scheduler share the volume. Phase 4 archives survive MAX success and failure. Partially sent MAX jobs retain the existing single-attempt policy. [Image lifecycle](IMAGE_PROCESSING.md)
+
+
+## Диагностика исходящих HTTP
+
+При ошибке захвата проверьте `php artisan dahua:network-audit --json`. Команда читает настройки и записи устройств и старых снимков, возвращает ненулевой код при несовместимых записях и указывает их ID. `dns_pending` считает имена, для которых проверен только синтаксис. Запустите с `--resolve` в той же сети, где работает приложение, для проверки DNS. HTTP-запросы к Dahua и MAX при этом отсутствуют. Пустая политика блокирует новые CGI-соединения и может привести к `503` на действующем webhook.
+
+Для MAX проверьте Bot API origin в аудите и состояние токена через административную страницу после согласования рабочего запроса. Ответ `attachment.not.ready` возникает при обработке только что загруженного вложения на стороне MAX. Политика одной попытки сохраняется. Обработка отдельной доставки относится к Phase 6. [Исходящие подключения](NETWORK_SECURITY.md), [MAX uploads](https://dev.max.ru/docs-api/methods/POST/uploads)

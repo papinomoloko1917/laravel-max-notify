@@ -1,6 +1,6 @@
 # Текущий этап разработки max-notify
 
-Текущий блок — Phase 4 Image Processing на ревизии `3d846c7022822291116696e19dea703800eb795b`. GitHub Actions #86 подтвердил Phase 3 на этой ревизии. Предыдущие контрольные точки — GitHub Actions #85 для Phase 2 и #84 для Phase 1.
+Текущий блок — контрольная точка A Phase 5, подэтапы 5.1–5.3. Исходная ревизия `9e2cfea832f8556915c247a6ec4c0155557e1ee4` на `main`. Phase 4 опубликован, GitHub Actions #87 — SUCCESS по исходному checkpoint. Следующий подэтап требует отдельного согласования аппаратной проверки.
 
 Действующий план находится в [REWRITE_PLAN.md](REWRITE_PLAN.md). [ARCHITECTURE.md](ARCHITECTURE.md) описывает текущий поток и целевую схему. [TECH_STACK.md](TECH_STACK.md) фиксирует версии. Прежняя нумерация сохранена в [ROADMAP.md](ROADMAP.md).
 
@@ -42,6 +42,13 @@
 - На PHP 8.5.13 и PostgreSQL 18.7 прошли исходные **228 тестов / 1271 assertion** и итоговые **270 тестов / 1498 assertions**. Pint прошёл для 173 файлов, Larastan уровня 7 завершился без ошибок. Проверки Phase 4 покрывают реальные Digest и chunked на loopback, откат транзакции после публикации, межпроцессные гонки очистки, архивирование, композицию и защиту выдачи. Чистая установка, upgrade 22 → 23, rollback и повторное применение проверены на PostgreSQL 18.7. Локальная Sail-база обновлена до 23 миграций, без архива для старой истории.
 - Production требует GD, JPEG, FreeType и DejaVu Sans. На production-образе выполнены декодирование и повторное кодирование файла, сборка app/web и проверка очереди с двумя форматами заданий на общем volume и синтетическим MAX. [Обработка JPEG, примеры и benchmark](IMAGE_PROCESSING.md)
 - Порядок выпуска и возврата описан отдельно. Проверка сетевых назначений и аппаратный контракт DHI-NVR5232-EI2 остаются условиями Phase 5. [Развёртывание Phase 4](DEPLOYMENT.md#phase-4)
+
+## Phase 5 — контрольная точка A
+
+- **Сеть.** Dahua использует IPv4 allowlist и явные CGI-порты. MAX разделяет точные origin Bot API и загрузки изображения. Общий cURL transport фиксирует IP до соединения, сохраняет TLS hostname и запрещает proxy и redirect. Digest использует тот же IP на обеих передачах. Локальный `dahua:network-audit --json` проверил 11 legacy-записей без snapshot origin и 0 устройств. Пустая политика ожидаемо возвращает ошибку, назначения владельца ещё не заданы. [Политика](NETWORK_SECURITY.md), [порядок выпуска](DEPLOYMENT.md#phase-5--сетевая-политика)
+- **Проверки.** Baseline на PHP 8.5.13 и PostgreSQL 18.7 — **270 тестов / 1498 assertions**. Итог — **320 тестов / 1635 assertions**. Pint 1.32.2 проверил 179 файлов, Larastan уровня 7 прошёл. В Sail подтверждены `composer check-platform-reqs`, `npm ci`, `npm run build`, 56 маршрутов и 23 применённые миграции. Собраны production app и web, проверены PHP-FPM, Caddy, Compose, GD JPEG и FreeType, а также Digest и привязка адреса через cURL 7.88.1 из production app без внешней сети. Production-база не изменялась.
+- **Зависимости.** Composer audit проходит после адресного обновления dev-only Pint до 1.32.2. npm audit показывает 2 high и 4 moderate. `vite-plus` включает риски dev server, редактора и команд управления зависимостями, часть относится к Windows. Транзитивные Vitest и его браузерные пакеты относятся к тестовому инструментарию. Высокий риск `ws` — отказ WebSocket-сервера при исчерпании памяти. Runtime app/web содержит статические frontend-ассеты, npm lock-файл сохранён. [Pint advisory](https://github.com/laravel/pint/security/advisories/GHSA-x3fj-vxgr-g763), [Vite+ registry advisory](https://github.com/advisories/GHSA-p79r-mf8q-r78h), [Vite+ package manager advisory](https://github.com/advisories/GHSA-5qr3-w62x-jmwx), [ws advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
+- **Исследование.** Официальный даташит подтверждает общие возможности NVR. Формат подписок CGI описан только на уровне общего руководства, его применимость к данной firmware требует проверки. NetSDK Linux64 C++ `V3.061.0000002.0.R.261113` найден в каталоге, архив и headers не получены. Нужны документация/пакет Dahua, информация об IPC, стенде и согласование Phase 5.4. Выбор транспорта зависит от аппаратной проверки. [CGI](DAHUA_CGI_RESEARCH.md), [NetSDK](DAHUA_NETSDK_RESEARCH.md), [план стенда](DAHUA_HARDWARE_TEST_PLAN.md)
 
 ## Развёртывание после согласования
 

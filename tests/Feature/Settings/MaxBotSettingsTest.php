@@ -42,10 +42,10 @@ test('max bot settings page displays connected bot without exposing its token', 
 test('valid token replaces the global max bot setting', function () {
     Http::preventStrayRequests();
 
-    config(['services.max.base_url' => 'https://max.test']);
+    config(['services.max.base_url' => 'https://platform-api2.max.ru']);
 
     Http::fake([
-        'https://max.test/me' => Http::response([
+        'https://platform-api2.max.ru/me' => Http::response([
             'user_id' => 67890,
             'name' => 'New Bot',
             'username' => 'new_bot',
@@ -75,7 +75,7 @@ test('valid token replaces the global max bot setting', function () {
 
     Http::assertSent(
         fn (Request $request): bool => $request->method() === 'GET'
-            && $request->url() === 'https://max.test/me'
+            && $request->url() === 'https://platform-api2.max.ru/me'
             && $request->hasHeader('Authorization', 'new-secret-token'),
     );
 });
@@ -83,7 +83,7 @@ test('valid token replaces the global max bot setting', function () {
 test('invalid token does not replace the current bot', function () {
     Http::preventStrayRequests();
 
-    config(['services.max.base_url' => 'https://max.test']);
+    config(['services.max.base_url' => 'https://platform-api2.max.ru']);
 
     $setting = MaxBotSetting::create([
         'id' => MaxBotSetting::CURRENT_ID,
@@ -94,7 +94,7 @@ test('invalid token does not replace the current bot', function () {
     ]);
 
     Http::fake([
-        'https://max.test/me' => Http::response([], 401),
+        'https://platform-api2.max.ru/me' => Http::response([], 401),
     ]);
 
     $this->actingAs(User::factory()->create());

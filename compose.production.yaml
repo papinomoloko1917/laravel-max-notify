@@ -4,6 +4,8 @@ x-app: &app
   image: max-notify-app:${APP_IMAGE_TAG:-local}
   env_file:
     - ${APP_ENV_FILE:-.env.production}
+  environment:
+    DAHUA_BLOCK_LOCAL_SUBNETS: "true"
   restart: unless-stopped
   init: true
   networks:

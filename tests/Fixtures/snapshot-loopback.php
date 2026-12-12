@@ -1,7 +1,7 @@
 <?php
 
 // Deterministic local HTTP peer for the real cURL transport tests.
-$server = stream_socket_server('tcp://127.0.0.1:0');
+$server = stream_socket_server('tcp://127.0.0.2:0');
 echo stream_socket_get_name($server, false) . PHP_EOL;
 fflush(STDOUT);
 
@@ -22,6 +22,13 @@ if ($connection === false) {
 $headers = '';
 while (($line = fgets($connection)) !== false && trim($line) !== '') {
     $headers .= $line;
+}
+if ($mode === 'redirect') {
+    echo $headers;
+    fwrite($connection, "HTTP/1.1 307 Temporary Redirect\r\nLocation: {$argv[2]}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    fclose($connection);
+
+    exit(0);
 }
 if ($mode === 'digest' && ! str_contains($headers, 'Authorization: Digest ')) {
     fwrite($connection, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");

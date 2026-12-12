@@ -132,21 +132,21 @@ class ProcessCameraEventTest extends TestCase
         $camera->clients()->attach([$firstClient->id, $secondClient->id]);
 
         config([
-            'services.max.base_url' => 'https://max.test',
+            'services.max.base_url' => 'https://platform-api2.max.ru',
             'services.max.token' => 'test-token',
         ]);
 
         Http::preventStrayRequests();
 
         $jpeg = file_get_contents(base_path('tests/Fixtures/scene.jpg'));
-        $uploadUrl = 'https://upload.test/image?key=test';
+        $uploadUrl = 'https://iu.oneme.ru/uploadImage?key=test';
         $mediaToken = 'test-media-token';
         $notificationText = "🚨 Обнаружен транспорт\n\n📍 Въезд центральный\n🕒 12.10 19:37:42 МСК";
 
         $this->storeSnapshot((int) $cameraEvent->id, $jpeg);
 
         Http::fake([
-            'https://max.test/uploads*' => Http::response([
+            'https://platform-api2.max.ru/uploads*' => Http::response([
                 'url' => $uploadUrl,
             ]),
             $uploadUrl => Http::response([
@@ -154,7 +154,7 @@ class ProcessCameraEventTest extends TestCase
                     ['token' => $mediaToken],
                 ],
             ]),
-            'https://max.test/messages*' => Http::response([
+            'https://platform-api2.max.ru/messages*' => Http::response([
                 'message' => [
                     'body' => [
                         'mid' => 'test-message-id',
@@ -177,7 +177,7 @@ class ProcessCameraEventTest extends TestCase
 
         Http::assertSent(
             fn (Request $request): bool => $request->method() === 'POST'
-                && $request->url() === 'https://max.test/messages?chat_id=12345'
+                && $request->url() === 'https://platform-api2.max.ru/messages?chat_id=12345'
                 && $request->isJson()
                 && $request->data() === [
                     'text' => $notificationText,
@@ -194,7 +194,7 @@ class ProcessCameraEventTest extends TestCase
 
         Http::assertSent(
             fn (Request $request): bool => $request->method() === 'POST'
-                && $request->url() === 'https://max.test/messages?chat_id=67890'
+                && $request->url() === 'https://platform-api2.max.ru/messages?chat_id=67890'
                 && $request->isJson()
                 && $request->data() === [
                     'text' => $notificationText,
@@ -229,13 +229,13 @@ class ProcessCameraEventTest extends TestCase
         $this->storeSnapshot((int) $cameraEvent->id);
 
         config([
-            'services.max.base_url' => 'https://max.test',
+            'services.max.base_url' => 'https://platform-api2.max.ru',
             'services.max.token' => 'test-token',
         ]);
 
         Http::preventStrayRequests();
         Http::fake([
-            'https://max.test/uploads*' => Http::response(['error' => 'unavailable'], 503),
+            'https://platform-api2.max.ru/uploads*' => Http::response(['error' => 'unavailable'], 503),
         ]);
 
         $job = new ProcessCameraEvent((int) $camera->id, 13, (int) $cameraEvent->id);

@@ -2,7 +2,8 @@
 
 namespace App\Services;
 
-use Illuminate\Support\Facades\Http;
+use Illuminate\Http\Client\PendingRequest;
+use SensitiveParameter;
 use UnexpectedValueException;
 
 class MaxClient
@@ -15,19 +16,14 @@ class MaxClient
     /**
      * @return array{user_id: int, name: string, username: string|null}
      */
-    public function inspectBot(string $token): array
+    public function inspectBot(#[SensitiveParameter] string $token): array
     {
-        $baseUrl = (string) config('services.max.base_url');
-        $connectTimeout = (int) config('services.max.connect_timeout');
-        $timeout = (int) config('services.max.timeout');
+        $baseUrl = MaxNetworkPolicy::botOrigin();
 
-        $response = Http::acceptJson()
-            ->withHeaders(['Authorization' => $token])
-            ->connectTimeout($connectTimeout)
-            ->timeout($timeout)
-            ->get(rtrim($baseUrl, '/') . '/me');
+        $response = $this->request($baseUrl, $token)
+            ->get($baseUrl . '/me');
 
-        $response->throw();
+        PinnedHttp::requireSuccess($response);
 
         $userId = $response->json('user_id');
         $name = $response->json('name');
@@ -51,26 +47,19 @@ class MaxClient
 
     public function createImageUploadUrl(): string
     {
-        $baseUrl = (string) config('services.max.base_url');
+        $baseUrl = MaxNetworkPolicy::botOrigin();
 
         $token = $this->botToken->get();
 
-        $connectTimeout = (int) config('services.max.connect_timeout');
-
-        $timeout = (int) config('services.max.timeout');
-
-        $response = Http::acceptJson()
-            ->withHeaders(['Authorization' => $token])
+        $response = $this->request($baseUrl, $token)
             ->withQueryParameters([
                 'type' => 'image',
             ])
-            ->connectTimeout($connectTimeout)
-            ->timeout($timeout)
             ->post(
-                rtrim($baseUrl, '/') . '/uploads',
+                $baseUrl . '/uploads',
             );
 
-        $response->throw();
+        PinnedHttp::requireSuccess($response);
 
         $url = $response->json('url');
 
@@ -78,29 +67,25 @@ class MaxClient
             throw new UnexpectedValueException('MAX did not return an image upload URL');
         }
 
+        MaxNetworkPolicy::imageOrigin($url);
+
         return $url;
     }
 
-    public function uploadImage(string $uploadUrl, string $imageContents): string
+    public function uploadImage(#[SensitiveParameter] string $uploadUrl, string $imageContents): string
     {
+        $origin = MaxNetworkPolicy::imageOrigin($uploadUrl);
         $token = $this->botToken->get();
 
-        $connectTimeout = (int) config('services.max.connect_timeout');
-
-        $timeout = (int) config('services.max.timeout');
-
-        $response = Http::acceptJson()
-            ->withHeaders(['Authorization' => $token])
+        $response = $this->request($origin, $token)
             ->attach(
                 'data',
                 $imageContents,
                 'snapshot.jpg',
             )
-            ->connectTimeout($connectTimeout)
-            ->timeout($timeout)
             ->post($uploadUrl);
 
-        $response->throw();
+        PinnedHttp::requireSuccess($response);
 
         $mediaToken = $response->json('photos.0.token');
 
@@ -116,21 +101,14 @@ class MaxClient
         string $mediaToken,
         string $text,
     ): string {
-        $baseUrl = (string) config('services.max.base_url');
+        $baseUrl = MaxNetworkPolicy::botOrigin();
 
         $token = $this->botToken->get();
 
-        $connectTimeout = (int) config('services.max.connect_timeout');
-
-        $timeout = (int) config('services.max.timeout');
-
-        $response = Http::acceptJson()
+        $response = $this->request($baseUrl, $token)
             ->asJson()
-            ->withHeaders(['Authorization' => $token])
             ->withQueryParameters(['chat_id' => $chatId])
-            ->connectTimeout($connectTimeout)
-            ->timeout($timeout)
-            ->post(rtrim($baseUrl, '/') . '/messages', [
+            ->post($baseUrl . '/messages', [
                 'text' => $text,
                 'attachments' => [
                     [
@@ -142,7 +120,7 @@ class MaxClient
                 ],
             ]);
 
-        $response->throw();
+        PinnedHttp::requireSuccess($response);
 
         $messageId = $response->json('message.body.mid');
 
@@ -151,5 +129,14 @@ class MaxClient
         }
 
         return $messageId;
+    }
+
+    private function request(string $origin, #[SensitiveParameter] string $token): PendingRequest
+    {
+        return PinnedHttp::request($origin, fn (): string => MaxNetworkPolicy::address($origin))
+            ->acceptJson()
+            ->withHeaders(['Authorization' => $token])
+            ->connectTimeout((int) config('services.max.connect_timeout'))
+            ->timeout((int) config('services.max.timeout'));
     }
 }

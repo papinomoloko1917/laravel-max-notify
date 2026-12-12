@@ -36,6 +36,10 @@ return [
     ],
 
     'dahua' => [
+        'allowed_networks' => env('DAHUA_ALLOWED_NETWORKS', ''),
+        'allowed_ports' => env('DAHUA_ALLOWED_PORTS', '80,443'),
+        'denied_networks' => env('DAHUA_DENIED_NETWORKS', ''),
+        'block_local_subnets' => env('DAHUA_BLOCK_LOCAL_SUBNETS', false),
         'webhook_base_url' => env('DAHUA_WEBHOOK_BASE_URL', env('APP_URL')),
         'connect_timeout' => env('DAHUA_CONNECT_TIMEOUT', 3),
         'timeout' => env('DAHUA_TIMEOUT', 10),
@@ -44,7 +48,7 @@ return [
     ],
 
     'max' => [
-        'base_url' => env('MAX_BASE_URL'),
+        'base_url' => env('MAX_BASE_URL', 'https://platform-api2.max.ru'),
         'token' => env('MAX_TOKEN'),
         'connect_timeout' => env('MAX_CONNECT_TIMEOUT', 3),
         'timeout' => env('MAX_TIMEOUT', 10),

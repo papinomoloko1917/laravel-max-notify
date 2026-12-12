@@ -12,6 +12,8 @@ final class LimitedSnapshotStream implements StreamInterface
 {
     use StreamDecoratorTrait;
 
+    private bool $limitExceeded = false;
+
     /** @param resource $file */
     public function __construct(private $file, private readonly int $limit)
     {
@@ -21,10 +23,16 @@ final class LimitedSnapshotStream implements StreamInterface
     public function write(string $string): int
     {
         if ($this->tell() + strlen($string) > $this->limit) {
+            $this->limitExceeded = true;
             throw new UnexpectedValueException('snapshot_byte_limit');
         }
 
         return $this->stream->write($string);
+    }
+
+    public function limitExceeded(): bool
+    {
+        return $this->limitExceeded;
     }
 
     public function resetForResponse(): void

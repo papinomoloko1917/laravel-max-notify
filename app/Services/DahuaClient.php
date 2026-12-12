@@ -5,17 +5,16 @@ namespace App\Services;
 use App\Services\CameraEvents\Images\CameraEventImageValidator;
 use App\Services\CameraEvents\Images\ImagePolicy;
 use GuzzleHttp\Psr7\Utils;
-use GuzzleHttp\Utils as GuzzleUtils;
-use Illuminate\Support\Facades\Http;
-use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 use UnexpectedValueException;
 
 class DahuaClient
 {
-    public function snapshot(string $baseUrl, string $username, string $password, int $channel): string
+    public function snapshot(#[\SensitiveParameter] string $baseUrl, #[\SensitiveParameter] string $username, #[\SensitiveParameter] string $password, int $channel): string
     {
+        $origin = DahuaOrigin::normalize($baseUrl) ?? throw new UnexpectedValueException('dahua_invalid_origin');
+
         $limit = ImagePolicy::limit('max_input_bytes');
         $file = tmpfile();
         if ($file === false) {
@@ -25,11 +24,13 @@ class DahuaClient
         $sink = new LimitedSnapshotStream($file, $limit);
 
         try {
-            $transport = GuzzleUtils::chooseHandler();
-            $response = Http::withOptions([
+            $response = PinnedHttp::request(
+                $origin,
+                fn (): string => app(DahuaNetworkPolicy::class)->check($origin) ?? throw new UnexpectedValueException('destination_dns_unavailable'),
+                $sink,
+            )->withOptions([
                 'auth' => [$username, $password, 'digest'],
                 'decode_content' => false,
-                'allow_redirects' => false,
                 'on_headers' => function (ResponseInterface $response) use ($limit, $sink): void {
                     $sink->resetForResponse();
                     // Digest has an authentication challenge before the final 200.
@@ -38,12 +39,11 @@ class DahuaClient
                     }
                 },
             ])
-                ->setHandler(fn (RequestInterface $request, array $options) => $transport($request, ['sink' => $sink] + $options))
                 ->connectTimeout((int) config('services.dahua.connect_timeout'))
                 ->timeout((int) config('services.dahua.timeout'))
-                ->get(rtrim($baseUrl, '/') . '/cgi-bin/snapshot.cgi', ['channel' => $channel]);
+                ->get($origin . '/cgi-bin/snapshot.cgi', ['channel' => $channel]);
 
-            $response->throw();
+            PinnedHttp::requireSuccess($response);
             $message = $response->toPsrResponse();
             if ($message->getStatusCode() !== 200 || $message->getHeaderLine('Content-Type') !== 'image/jpeg'
                 || ! in_array(strtolower($message->getHeaderLine('Content-Encoding')), ['', 'identity'], true)) {
