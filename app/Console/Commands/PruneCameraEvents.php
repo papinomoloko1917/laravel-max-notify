@@ -22,7 +22,7 @@ class PruneCameraEvents extends Command
         }
 
         $deleted = CameraEvent::query()
-            ->whereIn('status', CameraEvent::TERMINAL_STATUSES)
+            ->prunable()
             ->where('created_at', '<', now()->subDays($retentionDays))
             ->delete();
 

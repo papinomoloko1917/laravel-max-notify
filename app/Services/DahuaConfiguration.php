@@ -103,7 +103,7 @@ class DahuaConfiguration
         return DB::transaction(function () use ($device): bool {
             $record = DahuaDevice::query()->whereKey($device->getKey())->lockForUpdate()->firstOrFail();
 
-            return ! $record->cameras()->exists() && (bool) $record->delete();
+            return ! $record->isInUse() && (bool) $record->delete();
         });
     }
 

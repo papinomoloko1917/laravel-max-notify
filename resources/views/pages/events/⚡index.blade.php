@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\CameraEvent;
+use App\Models\CameraEventSource;
 use Flux\Flux;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Livewire\Attributes\Computed;
@@ -29,6 +30,7 @@ new #[Title('История событий')] class extends Component
     {
         return CameraEvent::query()
             ->when($this->filter !== 'all', fn ($query) => $query->where('status', $this->filter))
+            ->withCount('observations')
             ->orderByDesc('id')
             ->paginate(10);
     }
@@ -40,7 +42,7 @@ new #[Title('История событий')] class extends Component
             return null;
         }
 
-        return CameraEvent::find($this->selectedEventId);
+        return CameraEvent::with(['observations' => fn ($query) => $query->orderBy('id')])->find($this->selectedEventId);
     }
 
     public function showDetails(int $eventId): void
@@ -53,7 +55,7 @@ new #[Title('История событий')] class extends Component
     public function clearProcessedHistory(): void
     {
         CameraEvent::query()
-            ->whereIn('status', CameraEvent::TERMINAL_STATUSES)
+            ->prunable()
             ->delete();
 
         $this->selectedEventId = null;
@@ -115,6 +117,7 @@ new #[Title('История событий')] class extends Component
                     <flux:table.column>{{ __('Rule') }}</flux:table.column>
                     <flux:table.column>{{ __('Status') }}</flux:table.column>
                     <flux:table.column>{{ __('Delivery') }}</flux:table.column>
+                    <flux:table.column>Наблюдения</flux:table.column>
                     <flux:table.column>{{ __('Actions') }}</flux:table.column>
                 </flux:table.columns>
 
@@ -146,6 +149,7 @@ new #[Title('История событий')] class extends Component
                             <flux:table.cell>
                                 {{ $event->recipients_sent }} / {{ $event->recipients_total }}
                             </flux:table.cell>
+                            <flux:table.cell>{{ $event->observations_count }}</flux:table.cell>
                             <flux:table.cell>
                                 <flux:modal.trigger name="event-details">
                                     <flux:button
@@ -244,6 +248,21 @@ new #[Title('История событий')] class extends Component
                             {{ $this->selectedEvent->failure_type ?? __('None') }}
                         </flux:heading>
                     </div>
+                </div>
+
+                <div class="space-y-3">
+                    <flux:heading size="sm">Наблюдения ({{ $this->selectedEvent->observations->count() }})</flux:heading>
+                    @forelse ($this->selectedEvent->observations as $observation)
+                        <dl class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div><dt>Источник</dt><dd>{{ $observation->source_name }} · {{ CameraEventSource::TRANSPORTS[$observation->transport] }}</dd></div>
+                            <div><dt>Происхождение аналитики</dt><dd>{{ CameraEventSource::ANALYTICS_ORIGINS[$observation->analytics_origin] }}</dd></div>
+                            <div><dt>Канал источника</dt><dd>{{ $observation->source_channel ?? 'Не предоставлен' }}</dd></div>
+                            <div><dt>Получено сервером</dt><dd>{{ $observation->received_at->setTimezone(config('app.timezone'))->format('d.m.Y H:i:s') }}</dd></div>
+                            <div><dt>Время устройства ({{ config('app.timezone') }})</dt><dd>{{ $observation->occurred_at?->setTimezone(config('app.timezone'))->format('d.m.Y H:i:s') ?? 'Не предоставлено' }}</dd></div>
+                        </dl>
+                    @empty
+                        <flux:text>Источник неизвестен. Сведения о наблюдениях не предоставлены.</flux:text>
+                    @endforelse
                 </div>
 
                 <div class="flex">

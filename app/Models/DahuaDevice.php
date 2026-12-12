@@ -45,8 +45,19 @@ class DahuaDevice extends Model
         return $this->hasMany(Camera::class);
     }
 
+    public function isInUse(): bool
+    {
+        return $this->cameras()->exists() || $this->eventSources()->exists();
+    }
+
     public function typeLabel(): string
     {
         return self::TYPES[$this->device_type];
+    }
+
+    /** @return HasMany<CameraEventSource, $this> */
+    public function eventSources(): HasMany
+    {
+        return $this->hasMany(CameraEventSource::class);
     }
 }

@@ -77,4 +77,10 @@ class Camera extends Model
     {
         return $this->hasMany(CameraRule::class);
     }
+
+    /** @return HasMany<CameraEventSource, $this> */
+    public function eventSources(): HasMany
+    {
+        return $this->hasMany(CameraEventSource::class);
+    }
 }

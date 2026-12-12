@@ -11,3 +11,7 @@ Artisan::command('inspire', function () {
 Schedule::command('camera-events:prune')
     ->dailyAt('03:00')
     ->withoutOverlapping();
+
+Schedule::command('camera-events:reconcile')
+    ->everyMinute()
+    ->withoutOverlapping(5);

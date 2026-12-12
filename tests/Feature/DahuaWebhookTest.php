@@ -83,6 +83,19 @@ class DahuaWebhookTest extends TestCase
             'processed_at' => null,
         ]);
 
+        $this->assertDatabaseHas('camera_event_observations', [
+            'camera_event_id' => $cameraEvent->id,
+            'camera_event_source_id' => $camera->eventSources()->sole()->id,
+            'transport' => 'legacy_webhook',
+            'analytics_origin' => 'unknown',
+            'source_channel' => 13,
+            'source_rule_code' => 'perimeter',
+            'occurred_at' => null,
+            'external_event_id' => null,
+            'object_type' => null,
+            'bounding_box' => null,
+        ]);
+
         Storage::disk('local')->assertExists(
             app(CameraEventSnapshotStore::class)->path((int) $cameraEvent->id),
         );
@@ -272,6 +285,20 @@ class DahuaWebhookTest extends TestCase
         $this->assertStringNotContainsString($dahuaPassword, $payload);
         $this->assertStringNotContainsString($maxToken, $payload);
         $this->assertStringNotContainsString('early-jpeg', $payload);
+    }
+
+    public function test_arbitrary_authorization_header_is_not_copied_to_the_log(): void
+    {
+        Log::spy();
+
+        $this->withHeader('Authorization', 'synthetic-opaque-secret')
+            ->get('/webhooks/dahua?event=ivs&channel=13&rule=perimeter')
+            ->assertUnauthorized();
+
+        Log::shouldHaveReceived('warning')->once()->with('Dahua webhook rejected', [
+            'reason' => 'credentials_missing_or_unsupported',
+            'authorization_scheme' => 'unsupported',
+        ]);
     }
 
     public function test_request_without_basic_credentials_is_rejected(): void

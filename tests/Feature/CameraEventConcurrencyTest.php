@@ -1,0 +1,265 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Camera;
+use App\Models\CameraEvent;
+use App\Models\CameraEventSource;
+use App\Services\CameraEvents\CameraEventIngestion;
+use App\Services\CameraEvents\IngestionResult;
+use App\Services\CameraEventSnapshotStore;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\Process\InputStream;
+use Symfony\Component\Process\Process;
+use Tests\TestCase;
+
+class CameraEventConcurrencyTest extends TestCase
+{
+    private string $schema;
+
+    private string $storageRoot;
+
+    private string $originalConnection;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Each child process commits to this isolated schema on the test server.
+        $this->originalConnection = DB::getDefaultConnection();
+        $this->assertSame('pgsql', DB::connection()->getDriverName());
+        $this->assertSame('testing', DB::connection()->getDatabaseName());
+        $this->schema = 'phase3_' . bin2hex(random_bytes(6));
+        $this->storageRoot = storage_path('framework/testing/' . $this->schema);
+        DB::statement('CREATE SCHEMA ' . $this->schema);
+        config([
+            'database.connections.phase3' => array_replace(config("database.connections.{$this->originalConnection}"), [
+                'search_path' => $this->schema,
+            ]),
+            'filesystems.disks.local.root' => $this->storageRoot,
+        ]);
+        DB::setDefaultConnection('phase3');
+        $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+        Http::preventStrayRequests();
+        Http::fake(['http://camera.test/*' => Http::response('second-test-frame', 200, ['Content-Type' => 'image/jpeg'])]);
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->schema)) {
+            DB::purge('phase3');
+            DB::setDefaultConnection($this->originalConnection);
+            DB::statement('DROP SCHEMA ' . $this->schema . ' CASCADE');
+            File::deleteDirectory($this->storageRoot);
+        }
+
+        parent::tearDown();
+    }
+
+    public function test_a_second_process_observes_the_reserved_request_without_dispatching(): void
+    {
+        $source = $this->source('cgi');
+        $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
+        [$process, $stdin] = $this->startCapture($source, $at, 'request-a');
+
+        try {
+            $this->assertSame('capturing', CameraEvent::sole()->ingestion_status);
+            $this->assertDatabaseEmpty('jobs');
+            $this->travelTo($at);
+            $this->assertSame(IngestionResult::Ignored, $this->ingest($source, $at, 'request-a'));
+            $this->assertDatabaseCount('camera_event_observations', 1);
+            Http::assertNothingSent();
+
+            $stdin->close();
+            $this->assertSame(0, $process->wait(), $process->getErrorOutput());
+            $this->assertStringContainsString('Accepted', $process->getOutput());
+            $this->assertDatabaseCount('jobs', 1);
+            $this->assertSame('queued', CameraEvent::sole()->ingestion_status);
+        } finally {
+            $process->stop();
+        }
+    }
+
+    public function test_simultaneous_reservations_wait_for_the_first_postgresql_transaction(): void
+    {
+        $source = $this->source('cgi');
+        $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
+        [$first, $firstInput] = $this->startCapture($source, $at, 'in-flight', pause: 'transaction');
+
+        try {
+            [$second, $secondInput] = $this->startCapture($source, $at, 'in-flight', pause: 'none');
+            $secondInput->close();
+
+            try {
+                $deadline = microtime(true) + 3;
+                do {
+                    $waiting = DB::scalar(<<<'SQL'
+                        SELECT EXISTS (
+                            SELECT 1 FROM pg_stat_activity
+                            WHERE application_name = ?
+                                AND cardinality(pg_blocking_pids(pid)) > 0
+                        )
+                        SQL, [$this->schema . '_none']);
+                    if ($waiting) {
+                        break;
+                    }
+                    usleep(10000);
+                } while (microtime(true) < $deadline);
+
+                $this->assertTrue($waiting, 'The independent PostgreSQL session should wait for the first reservation.');
+                $this->assertDatabaseEmpty('camera_events');
+
+                $firstInput->close();
+                $this->assertSame(0, $first->wait(), $first->getErrorOutput());
+                $this->assertSame(0, $second->wait(), $second->getErrorOutput());
+                $this->assertStringContainsString('Accepted', $first->getOutput());
+                $this->assertStringContainsString('Ignored', $second->getOutput());
+                $this->assertDatabaseCount('camera_event_observations', 1);
+                $this->assertDatabaseCount('jobs', 1);
+            } finally {
+                $second->stop();
+            }
+        } finally {
+            $first->stop();
+        }
+    }
+
+    public function test_expired_legacy_owner_cannot_release_a_newer_claim(): void
+    {
+        $source = $this->source('legacy_webhook');
+        $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
+        [$process, $stdin] = $this->startCapture($source, $at, null, fail: true);
+
+        try {
+            $this->travelTo($at->addSeconds(6));
+            $this->assertSame(IngestionResult::Accepted, $this->ingest($source, $at->addSeconds(6)));
+            $newOwner = CameraEvent::latest('id')->firstOrFail();
+
+            $stdin->close();
+            $this->assertSame(0, $process->wait(), $process->getErrorOutput());
+            $this->assertStringContainsString('Unavailable', $process->getOutput());
+            $this->assertSame($newOwner->id, DB::table('camera_event_legacy_claims')->sole()->camera_event_id);
+
+            $this->assertSame(IngestionResult::Ignored, $this->ingest($source, $at->addSeconds(6)));
+            $this->assertDatabaseCount('camera_events', 2);
+            $this->assertDatabaseCount('jobs', 1);
+            Storage::disk('local')->assertExists(app(CameraEventSnapshotStore::class)->path($newOwner->id));
+        } finally {
+            $process->stop();
+        }
+    }
+
+    public function test_recovery_revokes_an_expired_capture_before_its_late_jpeg_arrives(): void
+    {
+        $source = $this->source('cgi');
+        $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
+        [$process, $stdin] = $this->startCapture($source, $at, 'interrupted');
+
+        try {
+            $event = CameraEvent::sole();
+            $this->travelTo($at->addMinutes(2));
+            $this->artisan('camera-events:reconcile')->expectsOutputToContain('Reconciled 1')->assertSuccessful();
+            $stdin->close();
+
+            $this->assertSame(0, $process->wait(), $process->getErrorOutput());
+            $this->assertStringContainsString('Unavailable', $process->getOutput());
+            $this->assertSame('failed', $event->fresh()->ingestion_status);
+            $this->assertDatabaseEmpty('jobs');
+            Storage::disk('local')->assertMissing(app(CameraEventSnapshotStore::class)->path($event->id));
+        } finally {
+            $process->stop();
+        }
+    }
+
+    private function source(string $transport): CameraEventSource
+    {
+        $camera = Camera::factory()->create(['channel' => 13, 'is_active' => true]);
+        $camera->rules()->create(['code' => 'line', 'title' => 'Line']);
+
+        return $transport === 'legacy_webhook'
+            ? $camera->eventSources()->sole()
+            : $camera->eventSources()->create([
+                'name' => 'Synthetic input', 'transport' => $transport, 'analytics_origin' => 'camera',
+                'source_channel' => 13,
+            ]);
+    }
+
+    private function ingest(CameraEventSource $source, CarbonImmutable $at, ?string $requestId = null): IngestionResult
+    {
+        $input = ['event_type' => 'ivs', 'source_rule_code' => 'line', 'source_channel' => 13];
+        if ($requestId !== null) {
+            $input['request_id'] = $requestId;
+        }
+
+        return app(CameraEventIngestion::class)->ingest($source->id, $input, $at);
+    }
+
+    /** @return array{Process, InputStream} */
+    private function startCapture(
+        CameraEventSource $source,
+        CarbonImmutable $at,
+        ?string $requestId,
+        bool $fail = false,
+        string $pause = 'capture',
+    ): array {
+        $script = <<<'PHP_CODE'
+            require 'vendor/autoload.php';
+            $app = require 'bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
+            [$script, $schema, $root, $sourceId, $receipt, $requestId, $fail, $pause] = $argv;
+            config([
+                'database.connections.pgsql.search_path' => $schema,
+                'filesystems.disks.local.root' => $root,
+            ]);
+            $time = Carbon\CarbonImmutable::parse($receipt);
+            Illuminate\Support\Facades\Date::setTestNow($time);
+            Illuminate\Support\Facades\DB::selectOne("select set_config('application_name', ?, false)", [$schema . '_' . $pause]);
+            $wait = static function (): void {
+                fwrite(STDOUT, "RESERVED\n");
+                fflush(STDOUT);
+                stream_get_contents(STDIN);
+            };
+            if ($pause === 'transaction') {
+                App\Models\CameraEventObservation::created($wait);
+            } elseif ($pause === 'none') {
+                fwrite(STDOUT, "STARTED\n");
+                fflush(STDOUT);
+            }
+            Illuminate\Support\Facades\Http::preventStrayRequests();
+            Illuminate\Support\Facades\Http::fake(['http://camera.test/*' => function () use ($fail, $pause, $wait) {
+                if ($pause === 'capture') {
+                    $wait();
+                }
+
+                return Illuminate\Support\Facades\Http::response('first-test-frame', (int) $fail ? 500 : 200, ['Content-Type' => 'image/jpeg']);
+            }]);
+            $input = ['event_type' => 'ivs', 'source_rule_code' => 'line', 'source_channel' => 13];
+            if ($requestId !== '') {
+                $input['request_id'] = $requestId;
+            }
+
+            echo $app->make(App\Services\CameraEvents\CameraEventIngestion::class)
+                ->ingest((int) $sourceId, $input, $time)->name . PHP_EOL;
+            PHP_CODE;
+
+        $process = new Process([
+            PHP_BINARY, '-r', $script, $this->schema, $this->storageRoot,
+            (string) $source->id, $at->toIso8601String(), $requestId ?? '', (string) (int) $fail, $pause,
+        ], base_path(), ['APP_ENV' => 'testing', 'DB_CONNECTION' => 'pgsql', 'DB_DATABASE' => 'testing', 'DB_URL' => '']);
+        $stdin = new InputStream;
+        $process->setInput($stdin)->setTimeout(15)->start();
+
+        $signal = $pause === 'none' ? 'STARTED' : 'RESERVED';
+        if (! $process->waitUntil(fn (string $type, string $output): bool => str_contains($output, $signal))) {
+            $process->stop();
+            $this->fail($process->getOutput() . $process->getErrorOutput());
+        }
+
+        return [$process, $stdin];
+    }
+}

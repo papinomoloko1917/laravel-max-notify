@@ -2,10 +2,15 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
 use Database\Factories\CameraEventFactory;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class CameraEvent extends Model
 {
@@ -24,6 +29,8 @@ class CameraEvent extends Model
         'recipients_sent',
         'failure_type',
         'processed_at',
+        'ingestion_status',
+        'ingestion_expires_at',
     ];
 
     protected function casts(): array
@@ -36,9 +43,32 @@ class CameraEvent extends Model
         ];
     }
 
+    /** @return Attribute<CarbonImmutable|null, CarbonImmutable|null> */
+    protected function ingestionExpiresAt(): Attribute
+    {
+        return Attribute::make(
+            get: fn (?string $value): ?CarbonImmutable => $value === null ? null : CarbonImmutable::parse($value),
+            set: fn (?CarbonImmutable $value): ?string => $value?->utc()->format('Y-m-d H:i:s.uP'),
+        );
+    }
+
     /** @return BelongsTo<Camera, $this> */
     public function camera(): BelongsTo
     {
         return $this->belongsTo(Camera::class);
+    }
+
+    /** @param Builder<CameraEvent> $query */
+    #[Scope]
+    protected function prunable(Builder $query): void
+    {
+        $query->whereIn('status', self::TERMINAL_STATUSES)
+            ->whereNull('ingestion_expires_at');
+    }
+
+    /** @return HasMany<CameraEventObservation, $this> */
+    public function observations(): HasMany
+    {
+        return $this->hasMany(CameraEventObservation::class);
     }
 }

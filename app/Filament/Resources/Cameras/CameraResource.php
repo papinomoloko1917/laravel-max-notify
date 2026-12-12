@@ -6,6 +6,7 @@ use App\Filament\Resources\Cameras\Pages\CreateCamera;
 use App\Filament\Resources\Cameras\Pages\EditCamera;
 use App\Filament\Resources\Cameras\Pages\ListCameras;
 use App\Filament\Resources\Cameras\Pages\ViewCamera;
+use App\Filament\Resources\Cameras\RelationManagers\EventSourcesRelationManager;
 use App\Models\Camera;
 use App\Models\DahuaDevice;
 use BackedEnum;
@@ -148,6 +149,11 @@ class CameraResource extends Resource
             ])
             ->filters([TernaryFilter::make('is_active')->label('Активна')])
             ->recordActions([ViewAction::make(), EditAction::make()]);
+    }
+
+    public static function getRelations(): array
+    {
+        return [EventSourcesRelationManager::class];
     }
 
     public static function getPages(): array

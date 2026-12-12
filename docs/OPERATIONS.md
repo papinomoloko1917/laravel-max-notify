@@ -72,7 +72,7 @@ Production runs one supervised database worker and one Laravel Scheduler contain
 docker compose --env-file .env.production -f compose.production.yaml exec app php artisan
 ```
 
-For example, list failures with `... artisan queue:failed` and remove one investigated diagnostic with `... artisan queue:forget <uuid>`. Failed-job pruning remains a reviewed operator action; only CameraEvent retention is scheduled. Monitoring, the off-device backup schedule, and a restore rehearsal remain site-specific follow-up described in `docs/DEPLOYMENT.md`.
+For example, list failures with `... artisan queue:failed` and remove one investigated diagnostic with `... artisan queue:forget <uuid>`. Failed-job pruning remains a reviewed operator action; the scheduler also reconciles incomplete captures. Monitoring, the off-device backup schedule, and a restore rehearsal remain site-specific follow-up described in `docs/DEPLOYMENT.md`.
 
 ## Notification latency
 
@@ -84,4 +84,13 @@ docker compose --env-file .env.production -f compose.production.yaml up -d --for
 
 For a controlled event, compare `camera_events.created_at` with `processed_at`. This measures processing after Laravel accepted the webhook. It does not measure a delay inside the Camera/NVR before the HTTP request, because the current static Dahua callback does not include the device's detection timestamp. If `jobs` builds up above zero during simultaneous events, investigate worker capacity; do not add Redis or workers based only on one event's external Dahua/MAX request time.
 
-The webhook now captures one JPEG before queue dispatch. A normal response therefore waits for the Camera/NVR snapshot request, but not for MAX. HTTP `503 Snapshot unavailable` means no job was dispatched; the corresponding event is terminally failed and the duplicate claim was released so the device or operator can retry. Pending jobs own files under the private `camera-event-snapshots/` storage directory. Do not clear that directory while jobs are pending. Normal success, skip, exception, and queue failure paths delete their own file; persistent files with no matching pending job indicate an interrupted handoff and should be investigated before manual removal.
+The webhook captures one JPEG before queuing the MAX job. HTTP `503 Snapshot unavailable` reports a capture or finalization failure. For a terminal legacy failure the application releases the claim only if the failed event still owns it. A PostgreSQL commit together with the event's `queued` state records the handoff.
+
+## Incomplete capture diagnostics
+
+```bash
+./vendor/bin/sail artisan camera-events:reconcile --dry-run
+./vendor/bin/sail artisan schedule:list
+```
+
+The scheduler runs reconciliation every minute. A capture lease lasts at least 60 seconds and at least 30 seconds longer than the configured Dahua timeout. Reconciliation marks overdue captures as failed and cleans only the JPEG path belonging to each such event. Failed file cleanup is retried and excluded from manual and scheduled retention until successful. Protection requires `app`, `queue` and `scheduler` to share local storage with working POSIX locks. Preserve the private `camera-event-snapshots/` directory and the fixed lock files under `camera-event-capture-locks/` while the application is running. Captures without Phase 3 state and MAX jobs with uncertain send outcome still require operator investigation. [IVS flow](IVS_EVENT_FLOW.md)

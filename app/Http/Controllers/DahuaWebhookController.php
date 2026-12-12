@@ -2,21 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Jobs\ProcessCameraEvent;
 use App\Models\Camera;
-use App\Models\CameraEvent;
-use App\Services\CameraEventSnapshotStore;
-use App\Services\DahuaClient;
-use App\Services\DahuaOrigin;
-use App\Services\NotificationWindow;
+use App\Services\CameraEvents\CameraEventIngestion;
+use App\Services\CameraEvents\IngestionResult;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
-use Throwable;
-use UnexpectedValueException;
 
 class DahuaWebhookController extends Controller
 {
@@ -25,21 +19,23 @@ class DahuaWebhookController extends Controller
      */
     public function __invoke(
         Request $request,
-        DahuaClient $dahuaClient,
-        CameraEventSnapshotStore $snapshotStore,
+        CameraEventIngestion $ingestion,
     ): Response {
+        $receivedAt = CarbonImmutable::now();
         $username = $request->getUser();
 
         $password = $request->getPassword();
 
         $authorization = $request->header('Authorization');
-        $authorizationScheme = is_string($authorization)
-            ? strtolower(strtok($authorization, ' ') ?: 'unknown')
-            : 'none';
+        $authorizationScheme = match (true) {
+            $authorization === null => 'none',
+            preg_match('/^Basic[ \t]/i', $authorization) === 1 => 'basic',
+            default => 'unsupported',
+        };
 
         $rules = [
             'event' => ['required', 'in:ivs'],
-            'channel' => ['required', 'integer', 'min:1'],
+            'channel' => ['required', 'integer', 'between:1,2147483647'],
             'rule' => ['required', 'string', 'max:100'],
         ];
 
@@ -113,107 +109,26 @@ class DahuaWebhookController extends Controller
 
         $validated = $validator->validated();
 
-        if ($camera->channel !== null && $camera->channel !== (int) $validated['channel']) {
-            Log::warning('Dahua webhook rejected', [
-                'reason' => 'channel_mismatch',
-                'camera_id' => $camera->id,
-                'configured_channel' => $camera->channel,
-                'received_channel' => (int) $validated['channel'],
-            ]);
-
-            return response('Invalid webhook request', 400)
-                ->header('Content-Type', 'text/plain');
-        }
-
-        $window = new NotificationWindow($camera->notify_from, $camera->notify_until);
-
-        $isAllowed = $window->allows(now());
-
-        if ($isAllowed === false) {
-            return response('Ignored', 200)
-                ->header('Content-Type', 'text/plain');
-        }
-
-        $fingerprint = implode('|', [
-            (string) $camera->id,
-            (string) $validated['channel'],
-            (string) $validated['rule'],
-        ]);
-
-        $duplicateKey = 'dahua-event:' . hash('sha256', $fingerprint);
-
-        $isFirstRequest = Cache::add(
-            $duplicateKey,
-            true,
-            5,
+        $source = $camera->eventSources()->where('transport', 'legacy_webhook')->first();
+        $result = $source === null ? IngestionResult::Unavailable : $ingestion->ingest(
+            $source->id,
+            [
+                'event_type' => $validated['event'],
+                'source_channel' => (int) $validated['channel'],
+                'source_rule_code' => $validated['rule'],
+            ],
+            $receivedAt,
+            expectedCameraId: $camera->id,
         );
 
-        if ($isFirstRequest === false) {
-            return response('Ignored', 200)
-                ->header('Content-Type', 'text/plain');
-        }
+        if ($result !== IngestionResult::Accepted) {
+            [$message, $status] = match ($result) {
+                IngestionResult::Invalid, IngestionResult::Conflict => ['Invalid webhook request', 400],
+                IngestionResult::Ignored => ['Ignored', 200],
+                IngestionResult::Unavailable => ['Snapshot unavailable', 503],
+            };
 
-        $ruleTitle = $camera->rules()
-            ->where('code', $validated['rule'])
-            ->value('title');
-
-        $cameraEvent = CameraEvent::create([
-            'camera_id' => $camera->id,
-            'camera_name' => $camera->name,
-            'channel' => (int) $validated['channel'],
-            'rule' => $validated['rule'],
-            'rule_title' => is_string($ruleTitle) ? $ruleTitle : $validated['rule'],
-        ]);
-
-        try {
-            $connection = $camera;
-            if ($camera->dahua_device_id !== null) {
-                $device = $camera->dahuaDevice;
-                if ($device === null || ! $device->is_active || DahuaOrigin::normalize($device->snapshot_base_url) === null) {
-                    throw new UnexpectedValueException('Linked Dahua device is unavailable.');
-                }
-
-                $connection = $device;
-            }
-
-            $origin = $connection->snapshot_base_url;
-            $snapshotUsername = $connection->snapshot_username;
-            $snapshotPassword = $connection->snapshot_password;
-
-            if (! is_string($origin) || $origin === ''
-                || ! is_string($snapshotUsername) || $snapshotUsername === ''
-                || ! is_string($snapshotPassword) || $snapshotPassword === '') {
-                throw new UnexpectedValueException('Camera snapshot connection is not configured.');
-            }
-
-            $jpeg = $dahuaClient->snapshot(
-                $origin,
-                $snapshotUsername,
-                $snapshotPassword,
-                (int) $validated['channel'],
-            );
-
-            $snapshotStore->put($cameraEvent->id, $jpeg);
-
-            ProcessCameraEvent::dispatch($camera->id, (int) $validated['channel'], $cameraEvent->id);
-        } catch (Throwable $exception) {
-            $snapshotStore->delete($cameraEvent->id);
-            Cache::forget($duplicateKey);
-
-            $cameraEvent->update([
-                'status' => 'failed',
-                'failure_type' => $exception::class,
-                'processed_at' => now(),
-            ]);
-
-            Log::error('Dahua webhook snapshot capture failed', [
-                'camera_event_id' => $cameraEvent->id,
-                'camera_id' => $camera->id,
-                'failure_type' => $exception::class,
-            ]);
-
-            return response('Snapshot unavailable', 503)
-                ->header('Content-Type', 'text/plain');
+            return response($message, $status)->header('Content-Type', 'text/plain');
         }
 
         Log::info('Dahua IVS webhook accepted', [

@@ -17,10 +17,7 @@ public/fonts/filament
 public/js/filament
 public/hot
 bootstrap/cache/*.php
-storage/logs/*
-storage/framework/cache/data/*
-storage/framework/sessions/*
-storage/framework/views/*
+storage
 database/database.sqlite
 docker/8.5/*
 !docker/8.5/certificates/

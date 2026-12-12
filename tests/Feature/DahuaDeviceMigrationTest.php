@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 test('the 17-migration schema upgrades conservatively and rolls back without losing legacy data', function () {
+    $this->artisan('migrate:rollback', ['--step' => 3, '--force' => true])->assertSuccessful();
     $this->artisan('migrate:rollback', ['--step' => 2, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(17)
         ->and(Schema::hasColumn('cameras', 'dahua_device_id'))->toBeFalse()
@@ -74,7 +75,10 @@ test('the 17-migration schema upgrades conservatively and rolls back without los
     expect($report['problems']['different_credentials'])->toBe([[$differentA->id, $differentB->id]])
         ->and($reportJson)->not->toContain('broken-test-ciphertext', 'test-digest-secret', 'test-basic-secret', $first->webhook_token, $first->getRawOriginal('snapshot_password'));
 
-    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+    $this->artisan('migrate', ['--force' => true, '--path' => [
+        'database/migrations/2026_12_11_180000_create_dahua_devices_table.php',
+        'database/migrations/2026_12_11_180001_add_dahua_device_id_to_cameras_table.php',
+    ]])->assertSuccessful();
 
     $first->refresh();
     expect(DB::table('migrations')->count())->toBe(19)

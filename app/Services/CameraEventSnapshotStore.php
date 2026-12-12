@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Closure;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -28,7 +29,7 @@ class CameraEventSnapshotStore
         return $jpeg;
     }
 
-    public function delete(int $cameraEventId): void
+    public function delete(int $cameraEventId): bool
     {
         $path = $this->path($cameraEventId);
         $disk = Storage::disk('local');
@@ -37,6 +38,38 @@ class CameraEventSnapshotStore
             Log::warning('Camera event snapshot cleanup failed', [
                 'camera_event_id' => $cameraEventId,
             ]);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /** @param Closure(): bool $callback */
+    public function withCaptureLock(int $eventId, Closure $callback, bool $wait = true): bool
+    {
+        // Keep the lock files on the same shared local volume as the JPEGs.
+        // Fixed slots bound the number of lock files and are never unlinked.
+        $disk = Storage::disk('local');
+        $directory = 'camera-event-capture-locks';
+        $disk->makeDirectory($directory);
+        $lock = @fopen($disk->path($directory . '/' . ($eventId % 64) . '.lock'), 'c');
+        if ($lock === false) {
+            throw new RuntimeException('Unable to open the camera event capture lock.');
+        }
+
+        try {
+            if (! flock($lock, $wait ? LOCK_EX : LOCK_EX | LOCK_NB)) {
+                if ($wait) {
+                    throw new RuntimeException('Unable to acquire the camera event capture lock.');
+                }
+
+                return false;
+            }
+
+            return $callback();
+        } finally {
+            fclose($lock);
         }
     }
 

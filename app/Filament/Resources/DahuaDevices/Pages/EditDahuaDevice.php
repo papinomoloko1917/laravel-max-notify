@@ -20,8 +20,8 @@ class EditDahuaDevice extends EditRecord
         return [
             ViewAction::make(),
             DeleteAction::make()
-                ->disabled(fn (DahuaDevice $record): bool => $record->cameras()->exists())
-                ->tooltip(fn (DahuaDevice $record): ?string => $record->cameras()->exists() ? 'Сначала отвяжите камеры.' : null)
+                ->disabled(fn (DahuaDevice $record): bool => $record->isInUse())
+                ->tooltip(fn (DahuaDevice $record): ?string => $record->isInUse() ? 'Сначала отвяжите камеры и источники событий.' : null)
                 ->failureNotificationTitle('Устройство используется камерами.')
                 ->using(fn (DahuaDevice $record): bool => app(DahuaConfiguration::class)->deleteDevice($record)),
         ];
