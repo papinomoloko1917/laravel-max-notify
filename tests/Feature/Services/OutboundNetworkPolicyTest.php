@@ -112,6 +112,34 @@ test('network audit lists device and legacy issues without leaking connection da
         );
 });
 
+test('network audit visits each eligible legacy snapshot once across three pages', function () {
+    $device = DahuaDevice::factory()->create(['snapshot_base_url' => 'http://10.99.20.16']);
+    $rows = [];
+    $expectedIds = [];
+    for ($id = 1; $id <= 2005; $id++) {
+        // Include both branches of the OR and a linked camera without a
+        // mirrored origin at each page boundary.
+        $excluded = in_array($id, [1000, 2001], true);
+        $hasOrigin = $id % 500 === 1 && ! $excluded;
+        $rows[] = [
+            'id' => $id,
+            'name' => "Audit camera {$id}",
+            'channel' => $id,
+            'dahua_device_id' => $hasOrigin || $excluded ? $device->id : null,
+            'snapshot_base_url' => $hasOrigin ? 'http://10.99.22.1' : null,
+        ];
+        if (! $excluded) {
+            $expectedIds[] = $id;
+        }
+    }
+    Camera::query()->insert($rows);
+
+    expect(Artisan::call('dahua:network-audit', ['--json' => true]))->toBe(1);
+    $report = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+    expect($report['checked']['legacy_snapshot'])->toBe(count($expectedIds))
+        ->and(array_column($report['issues'], 'id'))->toBe($expectedIds);
+});
+
 test('MAX refuses to send Authorization or a JPEG to an untrusted upload URL', function (string $url) {
     Http::fake();
     Http::preventStrayRequests();

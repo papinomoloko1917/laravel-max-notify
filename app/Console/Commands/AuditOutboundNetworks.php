@@ -40,7 +40,8 @@ class AuditOutboundNetworks extends Command
             $records = [
                 'device' => DahuaDevice::query()->select('id', 'snapshot_base_url')->lazyById(),
                 'legacy_snapshot' => Camera::query()->select('id', 'snapshot_base_url')
-                    ->whereNotNull('snapshot_base_url')->orWhereNull('dahua_device_id')->lazyById(),
+                    ->where(fn ($query) => $query->whereNotNull('snapshot_base_url')->orWhereNull('dahua_device_id'))
+                    ->lazyById(),
             ];
             foreach ($records as $scope => $rows) {
                 foreach ($rows as $record) {
