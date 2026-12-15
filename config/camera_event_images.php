@@ -2,6 +2,7 @@
 
 return [
     'retention_days' => (int) env('CAMERA_EVENT_IMAGE_RETENTION_DAYS', 30),
+    'quarantine_retention_days' => (int) env('DAHUA_QUARANTINE_RETENTION_DAYS', 7),
     'max_input_bytes' => 10 * 1024 * 1024,
     'max_total_input_bytes' => 20 * 1024 * 1024,
     'max_width' => 8192,

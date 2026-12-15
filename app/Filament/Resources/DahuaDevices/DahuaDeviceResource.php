@@ -7,6 +7,7 @@ use App\Filament\Resources\DahuaDevices\Pages\EditDahuaDevice;
 use App\Filament\Resources\DahuaDevices\Pages\ListDahuaDevices;
 use App\Filament\Resources\DahuaDevices\Pages\ViewDahuaDevice;
 use App\Models\DahuaDevice;
+use App\Services\CameraEvents\Images\DahuaJpegNormalizer;
 use BackedEnum;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -56,6 +57,8 @@ class DahuaDeviceResource extends Resource
                         ->required()
                         ->rule('string')
                         ->maxLength(2048),
+                    Select::make('snapshot_jpeg_profile')->label('Совместимость снимков JPEG')
+                        ->options([DahuaJpegNormalizer::COM_PADDING => DahuaJpegNormalizer::COM_PADDING]),
                     TextInput::make('snapshot_username')->label('Логин Digest')->required()->rule('string')->maxLength(255),
                     TextInput::make('snapshot_password')
                         ->label('Новый пароль Digest')

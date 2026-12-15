@@ -32,8 +32,10 @@ function phaseFourSource(): CameraEventSource
     $camera = Camera::factory()->create(['channel' => 13, 'is_active' => true]);
     $camera->rules()->create(['code' => 'line', 'title' => 'Линия']);
 
+    $camera->eventSources()->where('transport', 'legacy_webhook')->update(['mode' => 'disabled']);
+
     return $camera->eventSources()->create([
-        'name' => 'Synthetic', 'transport' => 'cgi', 'analytics_origin' => 'camera', 'source_channel' => 1,
+        'name' => 'Synthetic', 'transport' => 'netsdk', 'analytics_origin' => 'camera', 'source_channel' => 1, 'mode' => 'active',
     ]);
 }
 

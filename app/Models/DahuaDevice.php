@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/** @property string|null $snapshot_jpeg_profile */
 class DahuaDevice extends Model
 {
     /** @use HasFactory<DahuaDeviceFactory> */
@@ -24,6 +25,7 @@ class DahuaDevice extends Model
         'model',
         'firmware_version',
         'snapshot_base_url',
+        'snapshot_jpeg_profile',
         'snapshot_username',
         'snapshot_password',
         'is_active',

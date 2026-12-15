@@ -45,6 +45,18 @@ services:
     command: ["php", "artisan", "schedule:work"]
     stop_grace_period: 15s
 
+  dahua-listener:
+    <<: *app
+    profiles: [dahua]
+    environment:
+      DAHUA_BLOCK_LOCAL_SUBNETS: "true"
+      PGCONNECT_TIMEOUT: "5"
+      PGOPTIONS: "-c statement_timeout=5000 -c lock_timeout=3000"
+    command: ["php", "-d", "memory_limit=192M", "artisan", "dahua:listen", "${DAHUA_LISTENER_SOURCE:-0}"]
+    mem_limit: 256m
+    restart: on-failure
+    stop_grace_period: 30s
+
   web:
     image: max-notify-web:${APP_IMAGE_TAG:-local}
     build:

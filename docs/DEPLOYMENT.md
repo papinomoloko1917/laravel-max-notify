@@ -488,3 +488,7 @@ docker compose --env-file .env.production -f compose.production.yaml up -d
 - [Laravel 13: production deployment](https://laravel.com/docs/13.x/deployment)
 - [Laravel 13: queues](https://laravel.com/docs/13.x/queues)
 - [Laravel 13: scheduler](https://laravel.com/docs/13.x/scheduling)
+
+## Opt-in Dahua Listener
+
+Миграции 24–25 сохраняют рабочий системный GET и создают выключенные CGI-настройки по умолчанию. Сервис `dahua-listener` входит в профиль `dahua`, использует production app, backend и приватный том. Портов у сервиса нет. Обычное обновление не запускает профиль. Перед включением выполните сетевой аудит и dry-run источника. Для отката сначала обработайте данные нового архива. [Запуск и откат](DAHUA_CGI_LISTENER.md)

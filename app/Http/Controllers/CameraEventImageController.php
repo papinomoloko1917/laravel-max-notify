@@ -19,7 +19,7 @@ class CameraEventImageController
         $eventId = filter_var($cameraEvent, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $imageId = filter_var($image, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         abort_if($eventId === false || $imageId === false, 404);
-        $record = CameraEventImage::query()->where('camera_event_id', $eventId)->findOrFail($imageId);
+        $record = CameraEventImage::query()->where('camera_event_id', $eventId)->where('validation_status', 'valid')->findOrFail($imageId);
 
         try {
             $jpeg = $store->read($record);

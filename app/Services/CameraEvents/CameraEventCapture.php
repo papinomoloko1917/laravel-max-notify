@@ -6,9 +6,13 @@ use App\Jobs\ProcessCameraEvent;
 use App\Models\Camera;
 use App\Models\CameraEvent;
 use App\Models\CameraEventObservation;
+use App\Models\CameraEventSource;
+use App\Models\DahuaDevice;
 use App\Services\CameraEvents\Images\CameraEventImages;
 use App\Services\CameraEvents\Images\CameraEventImageStore;
 use App\Services\CameraEvents\Images\CameraEventImageValidator;
+use App\Services\CameraEvents\Images\DahuaJpegNormalizer;
+use App\Services\CameraEvents\Images\VerifiedDahuaJpeg;
 use App\Services\CameraEventSnapshotStore;
 use App\Services\DahuaClient;
 use App\Services\DahuaOrigin;
@@ -29,9 +33,10 @@ final readonly class CameraEventCapture
         private CameraEventSnapshotStore $snapshots,
         private CameraEventImageStore $archive,
         private CameraEventImageValidator $validator,
+        private DahuaJpegNormalizer $normalizer,
     ) {}
 
-    public function capture(Camera $camera, CameraEvent $event, CameraEventObservation $observation, CameraEventImages $images): IngestionResult
+    public function capture(Camera $camera, CameraEvent $event, CameraEventObservation $observation, CameraEventImages $images, CameraEventSource $source): IngestionResult
     {
         try {
             $metadata = $observation->metadata ?? [];
@@ -42,8 +47,12 @@ final readonly class CameraEventCapture
                 }
 
                 try {
-                    $frames[$kind] = [$bytes, $this->validator->validate($bytes)];
+                    $frames[$kind] = $this->normalizer->verify($bytes, $kind === 'overview' ? $source->jpeg_profile : null, requireStructure: $source->transport === 'cgi');
                 } catch (UnexpectedValueException $exception) {
+                    if ($source->transport === 'cgi') {
+                        throw $exception;
+                    }
+
                     $metadata['image_rejections'][$kind] = $exception->getMessage();
                     Log::warning('Camera event image rejected', [
                         'camera_event_id' => $event->id, 'kind' => $kind, 'reason' => $exception->getMessage(),
@@ -52,9 +61,14 @@ final readonly class CameraEventCapture
             }
 
             if ($frames === []) {
-                $jpeg = $this->fetchSnapshot($camera, $event->channel);
-                // DahuaClient already completed strict decoding and freed the raster.
-                $frames['fallback_snapshot'] = [$jpeg, $this->validator->inspect($jpeg)];
+                $frames['fallback_snapshot'] = $this->fetchSnapshot($camera, $event->channel);
+            }
+
+            if ($source->transport === 'cgi') {
+                $metadata['cgi_images'] = [
+                    'overview_correction' => ($frames['overview'] ?? null)?->correctionProfile,
+                    'original_target' => isset($frames['target']),
+                ];
             }
 
             $finalized = $this->snapshots->withCaptureLock($event->id, function () use ($camera, $event, $observation, $frames, $metadata): bool {
@@ -64,12 +78,24 @@ final readonly class CameraEventCapture
                 }
 
                 $records = [];
-                foreach ($frames as $kind => [$bytes, $info]) {
-                    $records[] = $info + [
+                foreach ($frames as $kind => $frame) {
+                    $original = $frame->correctionProfile === null ? $frame->info : $this->validator->inspect($frame->original);
+                    $records[$kind] = $original + [
                         'kind' => $kind,
                         'camera_event_observation_id' => $observation->id,
-                        'storage_path' => $this->archive->publish($event->id, $kind, $bytes, $info),
+                        'validation_status' => $frame->correctionProfile === null ? 'valid' : 'quarantined',
+                        'correction_profile' => $frame->correctionProfile,
+                        'storage_path' => $this->archive->publish($event->id, $kind, $frame->original, $original),
                     ];
+                    if ($frame->correctionProfile !== null) {
+                        $derived = $kind === 'overview' ? 'normalized_overview' : 'normalized_snapshot';
+                        $records[$derived] = $frame->info + [
+                            'kind' => $derived,
+                            'camera_event_observation_id' => $observation->id,
+                            'correction_profile' => $frame->correctionProfile,
+                            'storage_path' => $this->archive->publish($event->id, $derived, $frame->bytes, $frame->info),
+                        ];
+                    }
                 }
 
                 return DB::transaction(function () use ($camera, $event, $observation, $records, $metadata): bool {
@@ -78,7 +104,15 @@ final readonly class CameraEventCapture
                         return false;
                     }
 
-                    $current->images()->createMany($records);
+                    $ids = [];
+                    foreach ($records as $kind => $record) {
+                        $parent = match ($kind) {
+                            'normalized_overview' => $ids['overview'] ?? throw new RuntimeException('overview_parent_missing'),
+                            'normalized_snapshot' => $ids['fallback_snapshot'] ?? throw new RuntimeException('snapshot_parent_missing'),
+                            default => null,
+                        };
+                        $ids[$kind] = $current->images()->create($record + ['parent_image_id' => $parent])->id;
+                    }
                     if ($metadata !== $observation->metadata) {
                         $observation->update(['metadata' => $metadata]);
                     }
@@ -106,7 +140,7 @@ final readonly class CameraEventCapture
             $this->fail($event->id, 'capture_expired');
         } catch (Throwable $exception) {
             $this->fail($event->id, $exception::class);
-            Log::error('Dahua webhook snapshot capture failed', [
+            Log::error($source->transport === 'cgi' ? 'Dahua CGI event image capture failed' : 'Dahua webhook snapshot capture failed', [
                 'camera_event_id' => $event->id,
                 'camera_id' => $camera->id,
                 'failure_type' => $exception::class,
@@ -170,7 +204,7 @@ final readonly class CameraEventCapture
         return $event?->ingestion_status === 'capturing' && $event->ingestion_expires_at?->isFuture() === true;
     }
 
-    private function fetchSnapshot(Camera $camera, int $channel): string
+    private function fetchSnapshot(Camera $camera, int $channel): VerifiedDahuaJpeg
     {
         $connection = $camera;
         if ($camera->dahua_device_id !== null) {
@@ -189,6 +223,6 @@ final readonly class CameraEventCapture
             throw new UnexpectedValueException('Camera snapshot connection is not configured.');
         }
 
-        return $this->dahua->snapshot($origin, $username, $password, $channel);
+        return $this->dahua->snapshotResult($origin, $username, $password, $channel, $connection instanceof DahuaDevice ? $connection->snapshot_jpeg_profile : null);
     }
 }

@@ -34,13 +34,14 @@ final readonly class CameraEventImageRetention
                 }
 
                 DB::transaction(function () use ($event, $deleteHistory): void {
+                    // Remove the complete image lineage before cascading to observations.
+                    $event->images()->delete();
                     if ($deleteHistory) {
                         $event->delete();
 
                         return;
                     }
 
-                    $event->images()->delete();
                     CameraEvent::query()->whereKey($event->id)->update([
                         'image_cleanup' => null,
                         'images_removed_at' => DB::raw('CURRENT_TIMESTAMP'),

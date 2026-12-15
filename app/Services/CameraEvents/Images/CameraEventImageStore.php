@@ -62,6 +62,10 @@ class CameraEventImageStore
 
     public function read(CameraEventImage $image): string
     {
+        if ($image->validation_status === 'quarantined') {
+            throw new RuntimeException('image_quarantined');
+        }
+
         $path = $this->checkedPath($image);
         $file = Storage::disk('local')->path($path);
         $handle = is_link($file) ? false : @fopen($file, 'rb');

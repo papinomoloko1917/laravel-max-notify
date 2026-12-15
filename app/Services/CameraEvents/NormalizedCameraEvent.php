@@ -36,7 +36,7 @@ final readonly class NormalizedCameraEvent
                 'object_type' => ['nullable', 'in:person,vehicle,animal,unknown'],
                 'occurred_at' => ['nullable', 'string', 'max:32', 'regex:/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})\z/'],
                 'bounding_box' => ['nullable', 'array:system,x,y,width,height,image_width,image_height'],
-                'metadata' => ['nullable', 'array:frame_kind,target_image_available'],
+                'metadata' => ['nullable', 'array:frame_kind,target_image_available,cgi'],
             ];
         }
 
@@ -47,6 +47,8 @@ final readonly class NormalizedCameraEvent
         $data = Validator::make($input, $rules + [
             'metadata.frame_kind' => ['sometimes', 'in:scene,target,cgi_snapshot'],
             'metadata.target_image_available' => ['sometimes', 'boolean:strict'],
+            'metadata.cgi' => ['sometimes', 'array:EventBaseInfo_Code,EventBaseInfo_Action,EventBaseInfo_Index,Action,Object_Action,Channel,EventID,GroupID,Object_ObjectID,RuleID,Object_ObjectType,UTC,UTCMS,RealUTC,LocaleTime,PTS,Object_BoundingBox[0],Object_BoundingBox[1],Object_BoundingBox[2],Object_BoundingBox[3]'],
+            'metadata.cgi.*' => ['string', 'max:128', 'regex:/\A[A-Za-z0-9.:_+ -]+\z/'],
         ])->validate();
         [$occurredAt, $offset, $fraction] = self::deviceTime($data['occurred_at'] ?? null);
 

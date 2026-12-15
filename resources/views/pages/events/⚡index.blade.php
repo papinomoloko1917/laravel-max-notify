@@ -296,7 +296,9 @@ new #[Title('История событий')] class extends Component
                                         · Получено {{ $image->observation->received_at->setTimezone(config('app.timezone'))->format('d.m.Y H:i:s') }}
                                     @endif
                                 </flux:text>
-                                @if (app(CameraEventImageStore::class)->exists($image))
+                                @if ($image->validation_status === 'quarantined')
+                                    <flux:text>Приватный карантин · {{ $image->correction_profile }}</flux:text>
+                                @elseif (app(CameraEventImageStore::class)->exists($image))
                                     <a class="text-sm underline" target="_blank" rel="noopener noreferrer"
                                         href="{{ route('events.images.show', [$this->selectedEvent, $image]) }}">Открыть JPEG</a>
                                 @else

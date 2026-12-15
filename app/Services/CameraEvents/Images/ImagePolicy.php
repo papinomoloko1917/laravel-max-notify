@@ -17,7 +17,7 @@ final class ImagePolicy
             'max_pixels' => 64_000_000,
             'memory_budget_bytes' => 512 * 1024 * 1024,
             'jpeg_quality' => 100,
-            'retention_days' => 36500,
+            'retention_days', 'quarantine_retention_days' => 36500,
             default => throw new InvalidArgumentException('Unknown image setting.'),
         };
         $value = config('camera_event_images.' . $key);

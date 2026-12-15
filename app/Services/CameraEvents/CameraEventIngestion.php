@@ -8,6 +8,7 @@ use App\Models\CameraEventObservation;
 use App\Models\CameraEventSource;
 use App\Services\CameraEvents\Images\CameraEventImages;
 use App\Services\CameraEvents\Images\ImagePolicy;
+use App\Services\DahuaCgi\SourceRoute;
 use App\Services\NotificationWindow;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,7 @@ final readonly class CameraEventIngestion
         ?int $expectedCameraId = null,
         ?string $jpeg = null,
         ?CameraEventImages $images = null,
+        ?string $cgiConfiguration = null,
     ): IngestionResult {
         if ($jpeg !== null && $images !== null) {
             return IngestionResult::Invalid;
@@ -43,7 +45,7 @@ final readonly class CameraEventIngestion
             }
 
             $reservation = DB::transaction(
-                fn () => $this->reserve($sourceId, $input, $receivedAt, $expectedCameraId, $images),
+                fn () => $this->reserve($sourceId, $input, $receivedAt, $expectedCameraId, $images, $cgiConfiguration),
             );
         } catch (ValidationException) {
             return IngestionResult::Invalid;
@@ -60,14 +62,14 @@ final readonly class CameraEventIngestion
             return $reservation;
         }
 
-        [$camera, $event, $observation] = $reservation;
+        [$camera, $event, $observation, $source] = $reservation;
 
-        return $this->capture->capture($camera, $event, $observation, $images);
+        return $this->capture->capture($camera, $event, $observation, $images, $source);
     }
 
     /**
      * @param  array<string, mixed>  $input
-     * @return array{Camera, CameraEvent, CameraEventObservation}|IngestionResult
+     * @return array{Camera, CameraEvent, CameraEventObservation, CameraEventSource}|IngestionResult
      */
     private function reserve(
         int $sourceId,
@@ -75,6 +77,7 @@ final readonly class CameraEventIngestion
         CarbonImmutable $receivedAt,
         ?int $expectedCameraId,
         CameraEventImages $images,
+        ?string $cgiConfiguration,
     ): array|IngestionResult {
         $cameraId = CameraEventSource::query()->whereKey($sourceId)->first(['camera_id'])?->camera_id;
         if ($cameraId === null || ($expectedCameraId !== null && $cameraId !== $expectedCameraId)) {
@@ -86,6 +89,21 @@ final readonly class CameraEventIngestion
         $source = CameraEventSource::query()->where('camera_id', $cameraId)->sharedLock()->find($sourceId);
         if ($camera === null || $source === null) {
             return IngestionResult::Invalid;
+        }
+
+        if (! $camera->is_active || ! $source->is_active || $source->mode !== 'active') {
+            return IngestionResult::Invalid;
+        }
+
+        if ($source->transport === 'cgi') {
+            $source->setRelation('dahuaDevice', $source->dahuaDevice()->sharedLock()->first());
+            if ($cgiConfiguration === null || ! hash_equals(SourceRoute::signature($source), $cgiConfiguration)
+                || ! $source->dahuaDevice?->is_active || $images->overview === null
+                || ($source->image_layout === 'ranged') !== ($images->target !== null)
+                || ($input['source_rule_code'] ?? null) !== $source->rule_code
+                || isset($input['bounding_box']) || $images->boxOverviewSha256 !== null) {
+                return IngestionResult::Invalid;
+            }
         }
 
         $legacy = $source->transport === 'legacy_webhook';
@@ -108,8 +126,7 @@ final readonly class CameraEventIngestion
             }
         }
 
-        if (! $camera->is_active || ! $source->is_active
-            || ($source->dahua_device_id !== null && ! $source->dahuaDevice()->where('is_active', true)->exists())) {
+        if ($source->dahua_device_id !== null && ! $source->dahuaDevice()->where('is_active', true)->exists()) {
             return IngestionResult::Invalid;
         }
 
@@ -168,7 +185,7 @@ final readonly class CameraEventIngestion
             ])->update(['camera_event_id' => $event->id]);
         }
 
-        return [$camera, $event, $observation];
+        return [$camera, $event, $observation, $source];
     }
 
     private function claimLegacy(int $sourceId, int $channel, string $rule): bool

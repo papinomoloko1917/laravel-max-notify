@@ -2,45 +2,15 @@
 
 use App\Services\CameraEvents\Images\CameraEventImageCropper;
 use App\Services\CameraEvents\Images\CameraEventImageValidator;
-use Tests\Fixtures\DahuaJpegNormalizer;
+use App\Services\CameraEvents\Images\DahuaJpegNormalizer;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 uses(TestCase::class);
 
-function syntheticIpcGap(): string
-{
-    static $fixture;
-    if (isset($fixture)) {
-        return $fixture;
-    }
+require_once __DIR__ . '/../Fixtures/synthetic-dahua-jpeg.php';
 
-    $image = imagecreatetruecolor(2688, 1520);
-    imagefilledrectangle($image, 10, 12, 780, 1300, 0x1166CC);
-    ob_start();
-    imagejpeg($image, null, 75);
-    $bytes = ob_get_clean();
-
-    // Retain GD's two quantization tables and scan, omit its optional comment.
-    $tables = '';
-    for ($p = 2; $p + 4 < strlen($bytes); $p += 2 + $length) {
-        $length = unpack('n', $bytes, $p + 2)[1];
-        if ($bytes[$p + 1] === "\xc0") {
-            break;
-        }
-        if ($bytes[$p + 1] === "\xdb") {
-            $tables .= substr($bytes, $p, 2 + $length);
-        }
-    }
-
-    $fixture = hex2bin('ffd8ffe000104a46494600010200000100010000') . $tables
-        . "\xff\xfe\x0f\xfe" . str_pad("Synthetic\xff\xd9\xff\xfe", 4092, "\0")
-        . str_repeat("\0", 608) . "\xff\xfe\x00\xfe" . str_repeat('T', 252)
-        . substr($bytes, $p);
-
-    return $fixture;
-}
-
-test('experimental IPC repair changes only the comment length and is idempotent', function () {
+test('Dahua COM correction changes only the comment length and is idempotent', function () {
     $normalizer = new DahuaJpegNormalizer;
     $original = syntheticIpcGap();
     $hash = hash('sha256', $original);
@@ -60,7 +30,7 @@ test('ordinary JPEG passes through, and concatenation is rejected', function () 
         ->and(fn () => $normalizer->normalize($jpeg . $jpeg))->toThrow(UnexpectedValueException::class);
 });
 
-test('experimental IPC repair refuses malformed controls', function (Closure $damage) {
+test('Dahua COM correction refuses malformed controls', function (Closure $damage) {
     $bytes = $damage(syntheticIpcGap());
     expect(fn () => (new DahuaJpegNormalizer)->normalize($bytes))->toThrow(UnexpectedValueException::class);
 })->with([
@@ -78,7 +48,7 @@ test('experimental IPC repair refuses malformed controls', function (Closure $da
     'two IPC frames' => [fn (string $x) => $x . $x],
 ]);
 
-test('experimental IPC repair respects existing image limits', function (string $key, int $value, string $reason) {
+test('Dahua COM correction respects existing image limits', function (string $key, int $value, string $reason) {
     config(['camera_event_images.' . $key => $value]);
     expect(fn () => (new DahuaJpegNormalizer)->normalize(syntheticIpcGap()))
         ->toThrow(UnexpectedValueException::class, $reason);
@@ -101,4 +71,35 @@ test('marker traversal skips opaque APP and COM bytes and tracks stuffed bytes a
     expect(array_column($layout['segments'], 1))->toBe(['SOI', 'APP15', 'COM', 'SOS', 'SCAN', 'EOI'])
         ->and($layout['stuffed'])->toBe(1)
         ->and($layout['restarts'])->toBe(1);
+});
+
+test('trusted profile is opt-in and compliant input does not produce a derivative', function () {
+    $normalizer = new DahuaJpegNormalizer;
+    $original = syntheticIpcGap();
+    expect(fn () => $normalizer->verify($original, null))->toThrow(UnexpectedValueException::class, 'jpeg_compatibility_disabled')
+        ->and(fn () => $normalizer->verify($original, 'unknown'))->toThrow(UnexpectedValueException::class, 'jpeg_compatibility_profile');
+    $result = $normalizer->verify($original, DahuaJpegNormalizer::COM_PADDING);
+    expect($result->original)->toBe($original)
+        ->and($result->correctionProfile)->toBe(DahuaJpegNormalizer::COM_PADDING)
+        ->and($result->info['sha256'])->not->toBe(hash('sha256', $original))
+        ->and($normalizer->verify($result->bytes, DahuaJpegNormalizer::COM_PADDING)->correctionProfile)->toBeNull();
+});
+
+test('COM correction preserves the full decoded raster', function () {
+    $decode = static function (string $jpeg): string {
+        $script = <<<'PHP_CODE'
+            $image = imagecreatefromstring(stream_get_contents(STDIN));
+            if ($image === false || ! imagepng($image)) {
+                exit(1);
+            }
+            PHP_CODE;
+        // The isolated forensic decoder accepts the known header warning.
+        $process = new Process([PHP_BINARY, '-d', 'gd.jpeg_ignore_warning=1', '-r', $script]);
+        $process->setInput($jpeg)->mustRun();
+
+        return hash('sha256', $process->getOutput());
+    };
+    $original = syntheticIpcGap();
+    $derived = (new DahuaJpegNormalizer)->verify($original, DahuaJpegNormalizer::COM_PADDING);
+    expect($decode($derived->bytes))->toBe($decode($original));
 });

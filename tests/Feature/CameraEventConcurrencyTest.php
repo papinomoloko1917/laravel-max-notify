@@ -5,9 +5,12 @@ namespace Tests\Feature;
 use App\Models\Camera;
 use App\Models\CameraEvent;
 use App\Models\CameraEventSource;
+use App\Models\DahuaDevice;
 use App\Services\CameraEvents\CameraEventIngestion;
 use App\Services\CameraEvents\Images\CameraEventImageStore;
+use App\Services\CameraEvents\Images\DahuaJpegNormalizer;
 use App\Services\CameraEvents\IngestionResult;
+use App\Services\DahuaCgi\SourceRoute;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -62,7 +65,7 @@ class CameraEventConcurrencyTest extends TestCase
 
     public function test_a_second_process_observes_the_reserved_request_without_dispatching(): void
     {
-        $source = $this->source('cgi');
+        $source = $this->source('netsdk');
         $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
         [$process, $stdin] = $this->startCapture($source, $at, 'request-a');
 
@@ -86,7 +89,7 @@ class CameraEventConcurrencyTest extends TestCase
 
     public function test_simultaneous_reservations_wait_for_the_first_postgresql_transaction(): void
     {
-        $source = $this->source('cgi');
+        $source = $this->source('netsdk');
         $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
         [$first, $firstInput] = $this->startCapture($source, $at, 'in-flight', pause: 'transaction');
 
@@ -155,7 +158,7 @@ class CameraEventConcurrencyTest extends TestCase
 
     public function test_recovery_revokes_an_expired_capture_before_its_late_jpeg_arrives(): void
     {
-        $source = $this->source('cgi');
+        $source = $this->source('netsdk');
         $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
         [$process, $stdin] = $this->startCapture($source, $at, 'interrupted');
 
@@ -177,7 +180,7 @@ class CameraEventConcurrencyTest extends TestCase
 
     public function test_crash_after_archive_rename_rolls_back_metadata_and_reconciliation_removes_the_jpeg(): void
     {
-        $source = $this->source('cgi');
+        $source = $this->source('netsdk');
         $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
         [$process] = $this->startCapture($source, $at, 'crashed-after-publication', pause: 'published');
 
@@ -199,6 +202,97 @@ class CameraEventConcurrencyTest extends TestCase
             $this->assertDatabaseEmpty('jobs');
         } finally {
             $process->stop();
+        }
+    }
+
+    public function test_crash_after_publishing_both_compatibility_files_is_reconciled(): void
+    {
+        $source = $this->source('legacy_webhook');
+        $source->camera->update(['dahua_device_id' => DahuaDevice::factory()->create([
+            'snapshot_base_url' => 'http://camera.test',
+            'snapshot_jpeg_profile' => DahuaJpegNormalizer::COM_PADDING,
+        ])->id]);
+        $at = CarbonImmutable::parse('2026-12-10T12:00:00Z');
+        [$process] = $this->startCapture($source, $at, null, pause: 'normalized');
+
+        try {
+            $event = CameraEvent::sole();
+            $archive = app(CameraEventImageStore::class);
+            $paths = [$archive->path($event->id, 'fallback_snapshot'), $archive->path($event->id, 'normalized_snapshot')];
+            Storage::disk('local')->assertExists($paths);
+            $this->assertDatabaseEmpty('camera_event_images');
+            $this->assertDatabaseEmpty('jobs');
+
+            $process->stop(0, 9);
+            $this->travelTo($at->addMinutes(2));
+            $this->artisan('camera-events:reconcile')->expectsOutputToContain('Reconciled 1')->assertSuccessful();
+            Storage::disk('local')->assertMissing($paths);
+            $this->assertSame('failed', $event->fresh()->ingestion_status);
+            $this->assertDatabaseEmpty('jobs');
+        } finally {
+            $process->stop();
+        }
+    }
+
+    public function test_competing_route_switches_serialize_with_one_active_source(): void
+    {
+        config(['services.dahua.allowed_networks' => '10.77.0.0/24', 'services.dahua.allowed_ports' => '80,443']);
+        $legacy = $this->source('legacy_webhook');
+        $camera = $legacy->camera;
+        $settings = [
+            'name' => 'CGI fixture', 'transport' => 'cgi', 'analytics_origin' => 'camera',
+            'dahua_device_id' => DahuaDevice::factory()->create()->id, 'source_channel' => 1,
+            'hardware_channel' => 0, 'hardware_rule_id' => 1, 'rule_code' => 'line', 'image_layout' => 'single',
+            'event_code' => 'CrossLineDetection', 'action_policy' => 'object_appear', 'mode' => 'diagnostic',
+        ];
+        $first = $camera->eventSources()->create($settings);
+        $second = $camera->eventSources()->create($settings);
+        $script = <<<'PHP_CODE'
+            require 'vendor/autoload.php';
+            $app = require 'bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            config([
+                'database.connections.pgsql.search_path' => $argv[1],
+                'services.dahua.allowed_networks' => '10.77.0.0/24',
+                'services.dahua.allowed_ports' => '80,443',
+            ]);
+            Illuminate\Support\Facades\DB::selectOne("select set_config('application_name', ?, false)", [$argv[1] . '_switch']);
+            fwrite(STDOUT, "READY\n");
+            fflush(STDOUT);
+            $app->make(App\Services\DahuaCgi\SourceRoute::class)->activate((int) $argv[2]);
+            PHP_CODE;
+        $child = (new Process([PHP_BINARY, '-r', $script, $this->schema, (string) $second->id], base_path(), [
+            'APP_ENV' => 'testing', 'DB_CONNECTION' => 'pgsql', 'DB_DATABASE' => 'testing', 'DB_URL' => '',
+        ]))->setTimeout(12);
+
+        try {
+            DB::transaction(function () use ($first, $child): void {
+                app(SourceRoute::class)->activate($first->id);
+                $child->start();
+                $this->assertTrue($child->waitUntil(fn (string $type, string $output): bool => str_contains($output, 'READY')));
+                $deadline = microtime(true) + 3;
+                do {
+                    $waiting = DB::scalar(<<<'SQL'
+                        SELECT EXISTS (
+                            SELECT 1 FROM pg_stat_activity
+                            WHERE application_name = ?
+                                AND cardinality(pg_blocking_pids(pid)) > 0
+                        )
+                        SQL, [$this->schema . '_switch']);
+                    if ($waiting) {
+                        break;
+                    }
+                    usleep(10000);
+                } while (microtime(true) < $deadline);
+                $this->assertTrue($waiting);
+            });
+            $this->assertSame(0, $child->wait(), $child->getErrorOutput());
+            $this->assertSame($second->id, $camera->eventSources()->where('mode', 'active')->sole()->id);
+            $this->assertSame('disabled', $first->fresh()->mode);
+            $this->assertSame('disabled', $legacy->fresh()->mode);
+            $this->assertDatabaseEmpty('jobs');
+        } finally {
+            $child->stop();
         }
     }
 
@@ -249,10 +343,14 @@ class CameraEventConcurrencyTest extends TestCase
         $camera = Camera::factory()->create(['channel' => 13, 'is_active' => true]);
         $camera->rules()->create(['code' => 'line', 'title' => 'Line']);
 
+        if ($transport !== 'legacy_webhook') {
+            $camera->eventSources()->where('transport', 'legacy_webhook')->update(['mode' => 'disabled']);
+        }
+
         return $transport === 'legacy_webhook'
             ? $camera->eventSources()->sole()
             : $camera->eventSources()->create([
-                'name' => 'Synthetic input', 'transport' => $transport, 'analytics_origin' => 'camera',
+                'name' => 'Synthetic input', 'transport' => $transport, 'mode' => 'active', 'analytics_origin' => 'camera',
                 'source_channel' => 13,
             ]);
     }
@@ -295,7 +393,7 @@ class CameraEventConcurrencyTest extends TestCase
             };
             if ($pause === 'transaction') {
                 App\Models\CameraEventObservation::created($wait);
-            } elseif ($pause === 'published') {
+            } elseif (in_array($pause, ['published', 'normalized'], true)) {
                 App\Models\CameraEventImage::created($wait);
             } elseif ($pause === 'none') {
                 fwrite(STDOUT, "STARTED\n");
@@ -307,7 +405,13 @@ class CameraEventConcurrencyTest extends TestCase
                     $wait();
                 }
 
-                return Illuminate\Support\Facades\Http::response(file_get_contents(base_path('tests/Fixtures/scene.jpg')), (int) $fail ? 500 : 200, ['Content-Type' => 'image/jpeg']);
+                $jpeg = file_get_contents(base_path('tests/Fixtures/scene.jpg'));
+                if ($pause === 'normalized') {
+                    require_once base_path('tests/Fixtures/synthetic-dahua-jpeg.php');
+                    $jpeg = syntheticIpcGap();
+                }
+
+                return Illuminate\Support\Facades\Http::response($jpeg, (int) $fail ? 500 : 200, ['Content-Type' => 'image/jpeg']);
             }]);
             $input = ['event_type' => 'ivs', 'source_rule_code' => 'line', 'source_channel' => 13];
             if ($requestId !== '') {

@@ -51,6 +51,11 @@ test('false snapshot headers and corrupt JPEG bytes are rejected and temporary f
     'incorrect declared length' => fn () => [file_get_contents(base_path('tests/Fixtures/scene.jpg')), '100'],
     'excessive length' => fn () => [file_get_contents(base_path('tests/Fixtures/scene.jpg')), '999999999'],
     'bad JPEG' => ['not-jpeg', '8'],
+    'two complete JPEGs' => function (): array {
+        $jpeg = file_get_contents(base_path('tests/Fixtures/scene.jpg'));
+
+        return [$jpeg . $jpeg, (string) (2 * strlen($jpeg))];
+    },
 ]);
 
 test('real cURL keeps the pinned peer, bypasses environment proxies and never follows a redirect with credentials', function () {

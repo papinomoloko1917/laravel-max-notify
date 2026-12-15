@@ -1,14 +1,37 @@
 <?php
 
-namespace Tests\Fixtures;
+namespace App\Services\CameraEvents\Images;
 
-use App\Services\CameraEvents\Images\CameraEventImageValidator;
-use App\Services\CameraEvents\Images\ImagePolicy;
 use UnexpectedValueException;
 
-/** Offline experiment for the observed 2688x1520 IPC only. No application binding. */
+/** Structural JPEG inspection and correction of the verified Dahua COM layout. */
 final class DahuaJpegNormalizer
 {
+    public const string COM_PADDING = 'dahua_com_padding_v1';
+
+    public function verify(string $original, ?string $profile, bool $requireStructure = true): VerifiedDahuaJpeg
+    {
+        $validator = new CameraEventImageValidator;
+        $bytes = match ($profile) {
+            self::COM_PADDING => $this->normalize($original),
+            null => $original,
+            default => throw new UnexpectedValueException('jpeg_compatibility_profile'),
+        };
+
+        if ($profile !== null) {
+            $info = $validator->inspect($bytes);
+        } else {
+            // Validate resource limits before walking the compressed stream.
+            $validator->inspect($bytes);
+            if ($requireStructure && $this->layout($bytes)['gap']) {
+                throw new UnexpectedValueException('jpeg_compatibility_disabled');
+            }
+            $info = $validator->validate($bytes);
+        }
+
+        return new VerifiedDahuaJpeg($original, $bytes, $info, $bytes === $original ? null : $profile);
+    }
+
     // SOF0, four standard Huffman tables and the SOS header. No picture content.
     private const FRAME_HEADER_SHA256 = '85326f22ab5d5c8e58397ff6bd60f41459fbd0407b83965e84da053f37051414';
 
@@ -123,7 +146,7 @@ final class DahuaJpegNormalizer
     private function matchesIpc(string $bytes): bool
     {
         return strlen($bytes) > 5585
-            && str_starts_with($bytes, hex2bin('ffd8ffe000104a46494600010200000100010000'))
+            && str_starts_with($bytes, "\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x02\x00\x00\x01\x00\x01\x00\x00")
             && substr($bytes, 20, 5) === "\xff\xdb\x00\x43\x00"
             && substr($bytes, 89, 5) === "\xff\xdb\x00\x43\x01"
             && ! str_contains(substr($bytes, 25, 64) . substr($bytes, 94, 64), "\0")

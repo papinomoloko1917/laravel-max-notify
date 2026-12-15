@@ -2,8 +2,9 @@
 
 namespace App\Services;
 
-use App\Services\CameraEvents\Images\CameraEventImageValidator;
+use App\Services\CameraEvents\Images\DahuaJpegNormalizer;
 use App\Services\CameraEvents\Images\ImagePolicy;
+use App\Services\CameraEvents\Images\VerifiedDahuaJpeg;
 use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
@@ -13,6 +14,16 @@ class DahuaClient
 {
     public function snapshot(#[\SensitiveParameter] string $baseUrl, #[\SensitiveParameter] string $username, #[\SensitiveParameter] string $password, int $channel): string
     {
+        return $this->snapshotResult($baseUrl, $username, $password, $channel)->bytes;
+    }
+
+    public function snapshotResult(
+        #[\SensitiveParameter] string $baseUrl,
+        #[\SensitiveParameter] string $username,
+        #[\SensitiveParameter] string $password,
+        int $channel,
+        ?string $profile = null,
+    ): VerifiedDahuaJpeg {
         $origin = DahuaOrigin::normalize($baseUrl) ?? throw new UnexpectedValueException('dahua_invalid_origin');
 
         $limit = ImagePolicy::limit('max_input_bytes');
@@ -61,9 +72,7 @@ class DahuaClient
                 throw new UnexpectedValueException('snapshot_length_mismatch');
             }
 
-            app(CameraEventImageValidator::class)->validate($jpeg);
-
-            return $jpeg;
+            return app(DahuaJpegNormalizer::class)->verify($jpeg, $profile);
         } finally {
             $sink->release();
         }

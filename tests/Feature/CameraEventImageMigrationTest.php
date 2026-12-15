@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 
 test('phase 3 history, credentials, observations and a queued job survive upgrade, rollback and reapplication', function () {
-    $this->artisan('migrate:rollback', ['--step' => 1, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 3, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(22);
     $camera = Camera::factory()->for(DahuaDevice::factory())->create([
         'channel' => 13, 'webhook_username' => 'rollback-check', 'webhook_password' => 'test-only-secret',
@@ -31,7 +31,7 @@ test('phase 3 history, credentials, observations and a queued job survive upgrad
     $before = $snapshot();
     $key = config('app.key');
 
-    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+    $this->artisan('migrate', ['--force' => true, '--path' => 'database/migrations/2026_12_12_130000_create_camera_event_images_table.php'])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(23)
         ->and($snapshot())->toBe($before)
         ->and($event->fresh()->uses_image_archive)->toBeFalse();
@@ -39,7 +39,7 @@ test('phase 3 history, credentials, observations and a queued job survive upgrad
 
     $this->artisan('migrate:rollback', ['--step' => 1, '--force' => true])->assertSuccessful();
     expect(Schema::hasTable('camera_event_images'))->toBeFalse()->and($snapshot())->toBe($before);
-    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+    $this->artisan('migrate', ['--force' => true, '--path' => 'database/migrations/2026_12_12_130000_create_camera_event_images_table.php'])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(23)
         ->and($snapshot())->toBe($before)
         ->and(config('app.key'))->toBe($key);

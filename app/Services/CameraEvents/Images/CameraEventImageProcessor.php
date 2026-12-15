@@ -39,7 +39,7 @@ final readonly class CameraEventImageProcessor
         }
 
         $frames = [];
-        foreach ($event->images()->whereIn('kind', ['overview', 'target', 'fallback_snapshot'])->with('observation')->get() as $image) {
+        foreach ($event->images()->where('validation_status', 'valid')->whereIn('kind', ['overview', 'normalized_overview', 'target', 'fallback_snapshot', 'normalized_snapshot'])->with('observation')->get() as $image) {
             try {
                 $frames[$image->kind] = [$image, $this->archive->read($image)];
             } catch (RuntimeException $exception) {
@@ -51,15 +51,15 @@ final readonly class CameraEventImageProcessor
             throw new RuntimeException('event_image_unavailable');
         }
 
-        [$first, $jpeg] = $frames['overview'] ?? $frames['target'] ?? reset($frames);
+        [$first, $jpeg] = $frames['normalized_overview'] ?? $frames['overview'] ?? $frames['target'] ?? $frames['normalized_snapshot'] ?? reset($frames);
         $panels = [$this->panel($first, $jpeg)];
         $second = null;
         $observation = $first->observation;
-        if ($first->kind === 'overview' && $observation !== null) {
+        if (in_array($first->kind, ['overview', 'normalized_overview'], true) && $observation !== null) {
             if (isset($frames['target']) && $frames['target'][0]->camera_event_observation_id === $observation->id) {
                 [$second, $target] = $frames['target'];
                 $panels[] = $this->panel($second, $target);
-            } elseif (! isset($frames['target'])) {
+            } elseif ($first->kind === 'overview' && ! isset($frames['target'])) {
                 try {
                     $crop = $this->cropper->crop($first, $observation, $jpeg);
                     if ($crop !== null) {
@@ -94,7 +94,7 @@ final readonly class CameraEventImageProcessor
             }
             if (! isset($result)) {
                 // Check the upload bounds before choosing an original as the last resort.
-                foreach ([$frames['overview'] ?? null, $frames['target'] ?? null, $frames['fallback_snapshot'] ?? null] as $candidate) {
+                foreach ([$frames['normalized_overview'] ?? $frames['overview'] ?? null, $frames['target'] ?? null, $frames['normalized_snapshot'] ?? $frames['fallback_snapshot'] ?? null] as $candidate) {
                     if ($candidate === null) {
                         continue;
                     }

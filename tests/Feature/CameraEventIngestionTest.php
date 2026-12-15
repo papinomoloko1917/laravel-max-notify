@@ -23,9 +23,11 @@ function phaseThreeSource(): CameraEventSource
     $camera = Camera::factory()->create(['is_active' => true, 'channel' => 13]);
     $camera->rules()->create(['code' => 'line', 'title' => 'Пересечение']);
 
+    $camera->eventSources()->where('transport', 'legacy_webhook')->update(['mode' => 'disabled']);
+
     return $camera->eventSources()->create([
         'name' => 'Recorder input', 'transport' => 'netsdk', 'analytics_origin' => 'recorder',
-        'source_channel' => 1, 'is_active' => true,
+        'source_channel' => 1, 'is_active' => true, 'mode' => 'active',
     ]);
 }
 
@@ -105,14 +107,19 @@ test('nearby device observations stay independent across and within sources', fu
     $recorder = phaseThreeSource();
     $ipc = DahuaDevice::factory()->create(['device_type' => 'ipc', 'is_active' => true]);
     $second = $recorder->camera->eventSources()->create([
-        'name' => 'Direct IPC', 'transport' => 'cgi', 'analytics_origin' => 'camera',
+        'name' => 'Direct IPC', 'transport' => 'netsdk', 'analytics_origin' => 'camera',
         'dahua_device_id' => $ipc->id, 'source_channel' => 1, 'is_active' => true,
     ]);
 
     $data = ['external_event_id' => 'shared-id', 'request_id' => 'same-request'];
     expect(phaseThreeEvent($recorder, $data))->toBe(IngestionResult::Accepted)
-        ->and(phaseThreeEvent($second, $data))->toBe(IngestionResult::Accepted)
-        ->and(phaseThreeEvent($recorder, ['request_id' => 'next-request', 'object_type' => 'unknown'] + $data))->toBe(IngestionResult::Accepted)
+        ->and(phaseThreeEvent($second, $data))->toBe(IngestionResult::Invalid);
+    $recorder->update(['mode' => 'disabled']);
+    $second->update(['mode' => 'active']);
+    expect(phaseThreeEvent($second, $data))->toBe(IngestionResult::Accepted);
+    $second->update(['mode' => 'disabled']);
+    $recorder->update(['mode' => 'active']);
+    expect(phaseThreeEvent($recorder, ['request_id' => 'next-request', 'object_type' => 'unknown'] + $data))->toBe(IngestionResult::Accepted)
         ->and(phaseThreeEvent($recorder))->toBe(IngestionResult::Accepted);
     $this->assertDatabaseCount('jobs', 4);
     $this->assertDatabaseCount('camera_events', 4);

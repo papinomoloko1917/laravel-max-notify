@@ -24,6 +24,7 @@ class PruneCameraEvents extends Command
         }
         try {
             $imageDays = ImagePolicy::limit('retention_days');
+            $quarantineDays = min($imageDays, ImagePolicy::limit('quarantine_retention_days'));
         } catch (InvalidArgumentException $exception) {
             $this->error($exception->getMessage());
 
@@ -32,13 +33,16 @@ class PruneCameraEvents extends Command
 
         $historyBefore = now()->subDays($historyDays);
         $imagesBefore = now()->subDays($imageDays);
+        $quarantineBefore = now()->subDays($quarantineDays);
         $dryRun = (bool) $this->option('dry-run');
         $deleted = $imagesRemoved = 0;
 
         CameraEvent::query()->prunable()
-            ->where(function ($query) use ($historyBefore, $imagesBefore): void {
+            ->where(function ($query) use ($historyBefore, $imagesBefore, $quarantineBefore): void {
                 $query->where('created_at', '<', $historyBefore)
-                    ->orWhere(fn ($query) => $query->where('created_at', '<', $imagesBefore)->whereHas('images'));
+                    ->orWhere(fn ($query) => $query->where('created_at', '<', $imagesBefore)->whereHas('images'))
+                    ->orWhere(fn ($query) => $query->where('created_at', '<', $quarantineBefore)
+                        ->whereHas('images', fn ($images) => $images->where('validation_status', 'quarantined')));
             })
             ->eachById(function (CameraEvent $event) use ($historyBefore, $dryRun, $retention, &$deleted, &$imagesRemoved): void {
                 $history = $event->created_at->lt($historyBefore) || $event->image_cleanup === 'history';
