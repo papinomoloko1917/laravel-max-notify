@@ -26,7 +26,7 @@ class MaxClient
         PinnedHttp::requireSuccess($response);
 
         $userId = $response->json('user_id');
-        $name = $response->json('name');
+        $name = $response->json('first_name') ?? $response->json('name');
         $username = $response->json('username');
         $isBot = $response->json('is_bot');
 
@@ -133,7 +133,12 @@ class MaxClient
 
     private function request(string $origin, #[SensitiveParameter] string $token): PendingRequest
     {
+        if (preg_match('/\A[\x21-\x7e]{1,4096}\z/D', $token) !== 1) {
+            throw new UnexpectedValueException('max_token_format');
+        }
+
         return PinnedHttp::request($origin, fn (): string => MaxNetworkPolicy::address($origin))
+            ->withOptions(['verify' => MaxNetworkPolicy::tlsVerification($origin)])
             ->acceptJson()
             ->withHeaders(['Authorization' => $token])
             ->connectTimeout((int) config('services.max.connect_timeout'))

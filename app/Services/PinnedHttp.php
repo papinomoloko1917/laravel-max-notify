@@ -41,12 +41,14 @@ final class PinnedHttp
                 // Keep the hostname in the URL so Host, SNI and TLS verification use it.
                 $transport = new CurlHandler;
                 $peer = null;
+                $tlsFailure = false;
                 $options['curl'] = [
                     CURLOPT_RESOLVE => ["{$host}:{$port}:{$address}"],
                     CURLOPT_FRESH_CONNECT => true,
                     CURLOPT_FORBID_REUSE => true,
                 ];
-                $options['on_stats'] = static function (TransferStats $stats) use (&$peer): void {
+                $options['on_stats'] = static function (TransferStats $stats) use (&$peer, &$tlsFailure): void {
+                    $tlsFailure = in_array($stats->getHandlerErrorData(), [CURLE_SSL_CACERT, CURLE_SSL_CACERT_BADFILE], true);
                     $peer = $stats->getHandlerStat('primary_ip');
                 };
                 if ($sink !== null) {
@@ -67,7 +69,11 @@ final class PinnedHttp
 
                         return $response;
                     },
-                    static function () use ($sink): never {
+                    static function () use ($sink, &$tlsFailure): never {
+                        if ($tlsFailure) {
+                            throw new ConnectionException('outbound_tls_verification_failed');
+                        }
+
                         throw new ConnectionException($sink?->limitExceeded() ? 'snapshot_byte_limit' : 'outbound_connection_failed');
                     },
                 );

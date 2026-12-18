@@ -20,8 +20,6 @@ bootstrap/cache/*.php
 storage
 database/database.sqlite
 docker/8.5/*
-!docker/8.5/certificates/
-!docker/8.5/certificates/*.crt
 compose.yaml
 compose.production.yaml
 npm-debug.log

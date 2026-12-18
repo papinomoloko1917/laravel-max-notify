@@ -17,9 +17,6 @@ RUN apt-get update \
     && docker-php-ext-install -j1 bcmath gd intl pcntl pdo_pgsql zip \
     && rm -rf /var/lib/apt/lists/*
 
-COPY docker/8.5/certificates/*.crt /usr/local/share/ca-certificates/
-RUN update-ca-certificates
-
 COPY docker/production/php.ini /usr/local/etc/php/conf.d/99-max-notify.ini
 COPY docker/production/php-fpm.conf /usr/local/etc/php-fpm.d/zz-max-notify.conf
 

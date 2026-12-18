@@ -2,10 +2,14 @@
 
 use App\Models\MaxBotSetting;
 use App\Models\User;
+use App\Services\MaxClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
@@ -107,4 +111,70 @@ test('invalid token does not replace the current bot', function () {
 
     expect($setting->refresh()->token)->toBe('working-token')
         ->and($setting->bot_name)->toBe('Current Bot');
+});
+
+test('MAX failures show actionable local messages without logging the token or the remote body', function (int $status, string $message) {
+    $secret = 'fixture-sensitive-token';
+    $logged = [];
+    Log::listen(function (MessageLogged $event) use (&$logged) {
+        $logged[] = [$event->message, $event->context];
+    });
+    Http::fake(['https://platform-api2.max.ru/me' => Http::response(['message' => 'remote-body-' . $secret], $status)]);
+    $this->actingAs(User::factory()->create());
+    Livewire::test('pages::settings.max-bot')
+        ->set('token', $secret)
+        ->call('updateBot')
+        ->assertHasErrors(['token'])
+        ->assertSet('token', '')
+        ->assertSee($message)
+        ->assertDontSee($secret)
+        ->assertDontSee('remote-body-');
+    expect(json_encode($logged))->not->toContain($secret);
+    $this->assertDatabaseCount('max_bot_settings', 0);
+})->with([
+    [401, 'MAX отклонил токен'],
+    [403, 'MAX запретил доступ'],
+    [429, 'Слишком много запросов'],
+    [503, 'Ошибка API MAX'],
+]);
+
+test('missing CA is distinguished from a rejected token in the panel', function () {
+    config(['services.max.bot_ca_bundle' => null]);
+    Http::fake();
+    $this->actingAs(User::factory()->create());
+    Livewire::test('pages::settings.max-bot')
+        ->set('token', 'fixture-secret')
+        ->call('updateBot')
+        ->assertSet('token', '')
+        ->assertSee('Недоступен доверенный сертификат MAX')
+        ->assertDontSee('fixture-secret');
+    Http::assertNothingSent();
+});
+
+test('MAX connection errors distinguish TLS verification from network outages', function (string $reason, string $message) {
+    $this->mock(MaxClient::class)->shouldReceive('inspectBot')->once()
+        ->andThrow(new ConnectionException($reason));
+    $this->actingAs(User::factory()->create());
+    Livewire::test('pages::settings.max-bot')
+        ->set('token', 'synthetic-only')
+        ->call('updateBot')
+        ->assertSet('token', '')
+        ->assertSee($message)
+        ->assertDontSee('synthetic-only')
+        ->assertDontSee($reason);
+})->with([
+    ['outbound_tls_verification_failed', 'Не удалось проверить TLS-сертификат MAX'],
+    ['outbound_connection_failed', 'Нет соединения с MAX'],
+]);
+
+test('credentials containing a newline cannot reach the MAX request headers', function () {
+    Http::fake();
+    $this->actingAs(User::factory()->create());
+    Livewire::test('pages::settings.max-bot')
+        ->set('token', "fixture-token\r\nX-Test: injected")
+        ->call('updateBot')
+        ->assertSet('token', '')
+        ->assertSee('Вставьте только токен бота')
+        ->assertDontSee('fixture-token');
+    Http::assertNothingSent();
 });

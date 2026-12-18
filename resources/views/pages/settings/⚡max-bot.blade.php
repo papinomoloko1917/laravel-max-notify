@@ -29,11 +29,26 @@ new #[Title('Настройка MAX-бота')] class extends Component
             'token' => ['required', 'string', 'max:4096'],
         ]);
 
+        $this->reset('token');
+
         try {
             $bot = $maxClient->inspectBot($validated['token']);
-        } catch (ConnectionException|RequestException|\UnexpectedValueException) {
-            $this->reset('token');
-            $this->addError('token', 'Не удалось проверить токен. Убедитесь, что он действителен и MAX API доступен.');
+        } catch (ConnectionException|RequestException|\UnexpectedValueException $error) {
+            // Only display local messages. A remote error body can echo credentials.
+            $this->addError('token', match (true) {
+                $error instanceof RequestException => match ($error->response->status()) {
+                    401 => 'MAX отклонил токен. Вставьте действующий токен бота без префикса и кавычек.',
+                    403 => 'MAX запретил доступ. Проверьте права и статус бота в MAX.',
+                    429 => 'Слишком много запросов к MAX. Повторите проверку позже.',
+                    default => 'Ошибка API MAX. Повторите проверку позже.',
+                },
+                $error->getMessage() === 'max_bot_ca_unavailable' => 'Недоступен доверенный сертификат MAX. Проверьте файл max-bot.pem на сервере.',
+                $error->getMessage() === 'outbound_tls_verification_failed' => 'Не удалось проверить TLS-сертификат MAX. Проверьте сертификаты и время на сервере.',
+                $error->getMessage() === 'max_token_format' => 'Вставьте только токен бота без пробелов и переносов строк.',
+                $error instanceof ConnectionException, $error->getMessage() === 'destination_dns_unavailable' => 'Нет соединения с MAX. Проверьте DNS и доступ сервера к интернету.',
+                in_array($error->getMessage(), ['max_bot_origin_denied', 'max_address_denied'], true) => 'Сетевая политика отклонила адрес MAX. Проверьте MAX_BASE_URL и DNS.',
+                default => 'MAX не вернул данные бота. Проверьте, что токен принадлежит боту.',
+            });
 
             return;
         }
@@ -48,7 +63,6 @@ new #[Title('Настройка MAX-бота')] class extends Component
             ],
         );
 
-        $this->reset('token');
         $this->loadCurrentBot();
 
         Flux::toast(variant: 'success', text: 'MAX-бот подключён.');
@@ -96,7 +110,7 @@ new #[Title('Настройка MAX-бота')] class extends Component
                 type="password"
                 required
                 autocomplete="new-password"
-                description="Токен будет проверен через MAX API и сохранён в базе в зашифрованном виде."
+                description="Вставьте только токен без MAX_TOKEN= и Bearer. Проверка не отправляет сообщений. Токен сохраняется в зашифрованном виде."
             />
 
             <flux:button variant="primary" type="submit">

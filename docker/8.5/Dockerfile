@@ -77,10 +77,6 @@ RUN apt-get update && apt-get upgrade -y \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-COPY certificates/*.crt /usr/local/share/ca-certificates/
-
-RUN update-ca-certificates
-
 RUN if [ -n "$PHP_EXTENSIONS" ]; then \
     apt-get update \
     && apt-get install -y $(for ext in $PHP_EXTENSIONS; do echo "php8.5-$ext"; done) \
