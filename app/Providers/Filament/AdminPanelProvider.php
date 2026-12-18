@@ -23,6 +23,8 @@ use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
+use function Filament\Support\original_request;
+
 class AdminPanelProvider extends PanelProvider
 {
     public function panel(Panel $panel): Panel
@@ -43,9 +45,11 @@ class AdminPanelProvider extends PanelProvider
             ->navigationItems([
                 NavigationItem::make('Журнал событий')
                     ->icon(Heroicon::OutlinedClipboardDocumentList)
+                    ->activeWhen(fn (): bool => original_request()->routeIs('events.index'))
                     ->url(fn (): string => route('events.index')),
                 NavigationItem::make('Настройки MAX')
                     ->icon(Heroicon::OutlinedChatBubbleLeftRight)
+                    ->activeWhen(fn (): bool => original_request()->routeIs('max-bot.edit'))
                     ->url(fn (): string => route('max-bot.edit')),
             ])
             ->middleware([

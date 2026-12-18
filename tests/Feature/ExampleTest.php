@@ -1,7 +1,8 @@
 <?php
 
-test('returns a successful response', function () {
-    $response = $this->get(route('home'));
+use App\Models\User;
 
-    $response->assertOk();
+test('home opens Fortify login for guests and the Filament dashboard for users', function () {
+    $this->get(route('home'))->assertRedirect(route('login'));
+    $this->actingAs(User::factory()->create())->get(route('home'))->assertRedirect('/admin');
 });

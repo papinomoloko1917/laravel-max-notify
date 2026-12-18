@@ -161,7 +161,7 @@ new #[Title('Правила камеры')] class extends Component
 
 <div>
     <div class="flex items-center gap-3">
-        <flux:button :href="route('cameras.index')" wire:navigate icon="arrow-left" variant="subtle" />
+        <flux:button :href="route('filament.admin.resources.cameras.view', $camera)" aria-label="К карточке камеры" icon="arrow-left" variant="subtle" />
         <div>
             <flux:heading level="1" size="xl">Правила камеры</flux:heading>
             <flux:subheading>{{ $camera->name }}</flux:subheading>

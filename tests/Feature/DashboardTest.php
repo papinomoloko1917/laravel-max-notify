@@ -6,12 +6,11 @@ use App\Models\Client;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
 test('guests are redirected to the login page', function () {
-    $response = $this->get(route('dashboard'));
+    $response = $this->get('/admin');
     $response->assertRedirect(route('login'));
 });
 
@@ -19,10 +18,10 @@ test('authenticated users can visit the dashboard', function () {
     $user = User::factory()->create();
     $this->actingAs($user);
 
-    $response = $this->get(route('dashboard'));
+    $response = $this->get('/admin');
     $response->assertOk();
-    $response->assertSee(__('Dashboard'));
-    $response->assertSee(__('View event history'));
+    $response->assertSee('Обзор');
+    $response->assertSee('Открыть журнал');
 });
 
 test('dashboard shows current operational counts', function () {
@@ -75,31 +74,10 @@ test('dashboard shows current operational counts', function () {
         'failed_at' => now(),
     ]);
 
-    $component = Livewire::test('pages::dashboard.index');
-
-    expect($component->get('stats'))->toBe([
-        'cameras_total' => 3,
-        'cameras_active' => 2,
-        'clients_total' => 2,
-        'events_pending' => 1,
-        'events_skipped' => 2,
-        'events_completed' => 3,
-        'events_failed' => 4,
-        'queue_jobs' => 2,
-        'queue_failed_jobs' => 1,
-    ]);
-
-    $component
-        ->assertSee(__('Cameras'))
-        ->assertSee(__('Active cameras'))
-        ->assertSee(__('Clients'))
-        ->assertSee(__('Pending events'))
-        ->assertSee(__('Skipped events'))
-        ->assertSee(__('Completed events'))
-        ->assertSee(__('Failed events'))
-        ->assertSee(__('Queue health'))
-        ->assertSee(__('Queued jobs'))
-        ->assertSee(__('Failed queue jobs'))
+    $this->actingAs(User::factory()->create())->get('/admin')
+        ->assertOk()
+        ->assertSeeInOrder(['Камеры', '3', 'Активные · 2', 'Клиенты MAX', '2', 'События', '10', 'Обработано · 3 · Пропущено · 2'])
+        ->assertSeeInOrder(['Ожидают обработки', '1', 'Задания в очереди · 2', 'Ошибки обработки', '4', 'Неудачные задания · 1'])
         ->assertDontSee('sensitive queued payload')
         ->assertDontSee('sensitive failed payload')
         ->assertDontSee('sensitive exception details');
@@ -113,7 +91,7 @@ test('dashboard shows only five newest events in order', function () {
         ]);
     }
 
-    Livewire::test('pages::dashboard.index')
+    $this->actingAs(User::factory()->create())->get('/admin')->assertOk()
         ->assertSeeInOrder([
             'Dashboard event 06',
             'Dashboard event 05',
@@ -125,6 +103,6 @@ test('dashboard shows only five newest events in order', function () {
 });
 
 test('dashboard shows empty state when no events exist', function () {
-    Livewire::test('pages::dashboard.index')
-        ->assertSee(__('No recent events...'));
+    $this->actingAs(User::factory()->create())->get('/admin')->assertOk()
+        ->assertSee('Событий пока нет');
 });

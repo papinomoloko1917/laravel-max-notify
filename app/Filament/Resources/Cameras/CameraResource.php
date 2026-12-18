@@ -40,6 +40,12 @@ class CameraResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedVideoCamera;
 
+    /** @return array<string> */
+    public static function getNavigationItemActiveRoutePattern(): array
+    {
+        return [static::getRouteBaseName() . '.*', 'cameras.rules'];
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema->components([

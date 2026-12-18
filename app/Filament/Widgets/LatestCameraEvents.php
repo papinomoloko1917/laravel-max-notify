@@ -18,6 +18,7 @@ class LatestCameraEvents extends TableWidget
     {
         return $table
             ->heading('Последние события')
+            ->emptyStateHeading('Событий пока нет')
             ->query(CameraEvent::query()->limit(5))
             ->defaultSort('id', 'desc')
             ->paginated(false)

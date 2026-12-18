@@ -2,11 +2,11 @@
 
 namespace App\Filament\Resources\Cameras\RelationManagers;
 
-use App\Console\Commands\DahuaListen;
 use App\Models\Camera;
 use App\Models\CameraEventSource;
 use App\Models\DahuaDevice;
 use App\Services\CameraEvents\Images\DahuaJpegNormalizer;
+use App\Services\DahuaCgi\ListenerStatus;
 use App\Services\DahuaCgi\SnapEvent;
 use App\Services\DahuaCgi\SourceRoute;
 use Filament\Actions\Action;
@@ -25,7 +25,6 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 use Throwable;
 
@@ -148,7 +147,7 @@ class EventSourcesRelationManager extends RelationManager
 
     private function connectionStatus(int $id): string
     {
-        return match (Cache::store('database')->get(DahuaListen::statusKey($id))) {
+        return match (ListenerStatus::read($id)) {
             'connected' => 'Получен heartbeat',
             'connecting' => 'Подключение',
             'disconnected' => 'Соединение закрыто',

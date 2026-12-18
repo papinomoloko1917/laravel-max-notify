@@ -37,9 +37,9 @@ class AdminAccessTest extends TestCase
     private function administrationRoutes(): array
     {
         return [
-            'dashboard',
-            'cameras.index',
-            'clients.index',
+            'filament.admin.pages.dashboard',
+            'filament.admin.resources.cameras.index',
+            'filament.admin.resources.clients.index',
             'events.index',
         ];
     }

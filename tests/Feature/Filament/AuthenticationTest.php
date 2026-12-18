@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Camera;
 use App\Models\User;
 use Filament\Panel;
 
@@ -24,7 +25,7 @@ test('Fortify login and logout share one session with Filament and the existing 
 
     $this->get('/admin')->assertOk()->assertSee('action="' . route('logout') . '"', false);
 
-    foreach (['dashboard', 'cameras.index', 'clients.index', 'events.index'] as $routeName) {
+    foreach (['filament.admin.pages.dashboard', 'filament.admin.resources.cameras.index', 'filament.admin.resources.clients.index', 'events.index'] as $routeName) {
         $this->get(route($routeName))->assertOk();
     }
 
@@ -60,5 +61,40 @@ test('Filament enforces the user panel access decision', function () {
     };
     $deniedUser->setRawAttributes($user->getAttributes(), sync: true);
 
-    $this->actingAs($deniedUser, 'web')->get('/admin')->assertForbidden();
+    $this->actingAs($deniedUser, 'web')->withSession(['auth.password_confirmed_at' => time()]);
+    foreach (['/admin', '/admin/events', '/admin/settings/max-bot', '/admin/settings/profile'] as $path) {
+        $this->get($path)->assertForbidden();
+    }
+});
+
+test('old administration bookmarks only redirect to the corresponding panel pages', function () {
+    $camera = Camera::factory()->create();
+    $paths = [
+        '/dashboard' => '/admin',
+        '/cameras?page=2' => '/admin/cameras?page=2',
+        '/clients' => '/admin/clients',
+        "/cameras/{$camera->id}/rules" => "/admin/cameras/{$camera->id}/rules",
+        '/events' => '/admin/events',
+        '/settings' => '/admin/settings/profile',
+        '/settings/profile' => '/admin/settings/profile',
+        '/settings/security' => '/admin/settings/security',
+        '/settings/appearance' => '/admin/settings/appearance',
+        '/settings/max-bot' => '/admin/settings/max-bot',
+    ];
+
+    foreach (array_keys($paths) as $path) {
+        $this->get($path)->assertRedirect(route('login'));
+    }
+
+    $this->actingAs(User::factory()->create())->withSession(['auth.password_confirmed_at' => time()]);
+    foreach ($paths as $path => $destination) {
+        $this->get($path)->assertRedirect($destination);
+        $this->get($destination)->assertOk()
+            ->assertSee('fi-panel-admin', false)
+            ->assertSee('data:image/svg+xml;base64,', false)
+            ->assertDontSee('ui-avatars.com', false)
+            ->assertSee('Настройки MAX')
+            ->assertSee('/admin/dahua-devices')
+            ->assertDontSee('href="' . url('/cameras') . '"', false);
+    }
 });

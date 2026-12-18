@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Cameras\Pages;
 use App\Filament\Resources\Cameras\CameraResource;
 use App\Models\Camera;
 use App\Services\DahuaConfiguration;
+use Filament\Actions\DeleteAction;
 use Filament\Actions\ViewAction;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Database\Eloquent\Model;
@@ -15,7 +16,7 @@ class EditCamera extends EditRecord
 
     protected function getHeaderActions(): array
     {
-        return [ViewAction::make()];
+        return [ViewAction::make(), DeleteAction::make()];
     }
 
     /** @param array<string, mixed> $data */

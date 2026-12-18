@@ -10,7 +10,7 @@
 | Laravel Framework | 13.46.0 | HTTP, Eloquent, очередь, scheduler, криптография |
 | Fortify | 1.39.0 | Вход, сброс и подтверждение пароля |
 | Filament | 5.12.5 | Панель `/admin`, обзор, камеры и клиенты |
-| Livewire / Flux UI / Blaze | 4.4.12 / 2.19.0 / 1.0.18 | Livewire обслуживает обе панели, Flux и Blaze используются прежними страницами |
+| Livewire / Flux UI / Blaze | 4.4.12 / 2.19.0 / 1.0.18 | Livewire обслуживает Filament, Flux используется в формах Fortify, настройках, правилах и журнале |
 | Guzzle | 8.7.0 | HTTP, Digest для Dahua, вызовы MAX через обязательный `ext-curl` |
 | PostgreSQL | `postgres:18-alpine`, проверен 18.7 | Данные, очередь, cache/locks, сессии |
 | GD / FreeType | `ext-gd` обязателен. JPEG и FreeType включены в Sail, CI и production. | Валидация, crop и композиция JPEG с DejaVu Sans |

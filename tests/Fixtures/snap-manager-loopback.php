@@ -45,7 +45,7 @@ for ($i = 0; $i < $sessions; $i++) {
             'Events[0].CountInGroup=1',
             'Events[0].EventID=' . ($i + 1),
         ]);
-        $parts = $heartbeat . $part('text/plain', $metadata) . $part('image/jpeg', file_get_contents(__DIR__ . '/scene.jpg'));
+        $parts = $heartbeat . $part('text/plain', $metadata) . $heartbeat . $part('image/jpeg', file_get_contents(__DIR__ . '/scene.jpg'));
         foreach (str_split($parts . "--frame--\r\n", 719) as $chunk) {
             fwrite($peer, $chunk);
         }

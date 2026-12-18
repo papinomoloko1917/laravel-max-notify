@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\Cameras\Pages\CreateCamera;
+use App\Filament\Resources\Cameras\Pages\EditCamera;
+use App\Filament\Resources\Cameras\Pages\ListCameras;
 use App\Filament\Resources\DahuaDevices\Pages\CreateDahuaDevice;
 use App\Models\Camera;
 use App\Models\DahuaDevice;
@@ -16,9 +19,15 @@ class CamerasTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+    }
+
     public function test_guest_cannot_access_cameras_page(): void
     {
-        $response = $this->get(route('cameras.index'));
+        $response = $this->get('/admin/cameras');
 
         $response->assertRedirect(route('login'));
     }
@@ -29,16 +38,16 @@ class CamerasTest extends TestCase
 
         $this->actingAs($user);
 
-        $response = $this->get(route('cameras.index'));
+        $response = $this->get('/admin/cameras');
 
         $response->assertOk();
 
-        $response->assertSee(__('Cameras'));
+        $response->assertSee('Добавить камеру');
+        $response = $this->get('/admin/cameras/create')->assertOk();
         $response->assertSee('Логин webhook');
-        $response->assertSee('Пароль webhook');
         $response->assertSee('Новый пароль webhook');
         $response->assertSee('Устройство Dahua');
-        $response->assertSee('Управление устройствами Dahua');
+        $response->assertSee('/admin/dahua-devices');
         $response->assertDontSee('Новый пароль устройства для снимка');
     }
 
@@ -58,11 +67,14 @@ class CamerasTest extends TestCase
             'is_active' => false,
         ]);
 
-        $response = $this->get(route('cameras.index'));
+        $response = $this->get('/admin/cameras');
 
         $response->assertOk();
 
-        $response->assertSeeInOrder([$camera2->name, __('Inactive'), $camera1->name, __('Active')]);
+        $response->assertSeeInOrder([$camera2->name, $camera1->name]);
+        Livewire::test(ListCameras::class)
+            ->assertTableColumnStateSet('is_active', false, $camera2)
+            ->assertTableColumnStateSet('is_active', true, $camera1);
     }
 
     public function test_authenticated_user_sees_empty_state_when_no_cameras_exist(): void
@@ -71,11 +83,11 @@ class CamerasTest extends TestCase
 
         $this->actingAs($user);
 
-        $response = $this->get(route('cameras.index'));
+        $response = $this->get('/admin/cameras');
 
         $response->assertOk();
 
-        $response->assertSee(__('The list of cameras is empty...'));
+        Livewire::test(ListCameras::class)->assertCountTableRecords(0);
     }
 
     public function test_camera_can_be_created(): void
@@ -89,22 +101,17 @@ class CamerasTest extends TestCase
             'snapshot_password' => 'snapshot-secret',
         ]);
 
-        $component = Livewire::test('pages::cameras.index')
-            ->set('name', 'Камера №1')
-            ->set('channel', '13')
-            ->set('dahuaDeviceId', (string) $device->id)
-            ->set('webhookUsername', 'camera-13-events')
-            ->set('webhookPassword', 'webhook-secret-13')
-            ->set('is_active', true)
-            ->call('createCamera');
+        $component = Livewire::test(CreateCamera::class)
+            ->set('data.name', 'Камера №1')
+            ->set('data.channel', '13')
+            ->set('data.dahua_device_id', (string) $device->id)
+            ->set('data.webhook_username', 'camera-13-events')
+            ->set('data.webhook_password', 'webhook-secret-13')
+            ->set('data.is_active', true)
+            ->call('create');
 
         $component->assertHasNoErrors();
-        $component->assertSet('name', '');
-        $component->assertSet('channel', '');
-        $component->assertSet('dahuaDeviceId', '');
-        $component->assertSet('webhookUsername', '');
-        $component->assertSet('webhookPassword', '');
-        $component->assertSee('Камера №1');
+        $component->assertRedirect();
 
         $this->assertDatabaseHas('cameras', [
             'name' => 'Камера №1',
@@ -129,12 +136,12 @@ class CamerasTest extends TestCase
 
     public function test_camera_name_is_required(): void
     {
-        $component = Livewire::test('pages::cameras.index')
-            ->set('name', '')
-            ->set('is_active', true)
-            ->call('createCamera');
+        $component = Livewire::test(CreateCamera::class)
+            ->set('data.name', '')
+            ->set('data.is_active', true)
+            ->call('create');
 
-        $component->assertHasErrors(['name' => 'required']);
+        $component->assertHasFormErrors(['name' => 'required']);
 
         $this->assertDatabaseEmpty('cameras');
     }
@@ -151,14 +158,14 @@ class CamerasTest extends TestCase
             'is_active' => false,
         ]);
 
-        $component = Livewire::test('pages::cameras.index')
-            ->set('filter', 'active')
+        Livewire::test(ListCameras::class)
+            ->filterTable('is_active', true)
             ->assertSee('Активная камера')
             ->assertDontSee('Неактивная камера')
-            ->set('filter', 'inactive')
+            ->filterTable('is_active', false)
             ->assertSee('Неактивная камера')
             ->assertDontSee('Активная камера')
-            ->set('filter', 'all')
+            ->resetTableFilters()
             ->assertSee('Активная камера')
             ->assertSee('Неактивная камера');
     }
@@ -188,14 +195,14 @@ class CamerasTest extends TestCase
             ]);
         }
 
-        $component = Livewire::test('pages::cameras.index')
+        Livewire::test(ListCameras::class)
             ->assertSee('Камера 01')
             ->assertDontSee('Камера 11')
             ->call('gotoPage', 2)
             ->assertSee('Камера 11')
             ->assertDontSee('Камера 01')
             ->assertSet('paginators.page', 2)
-            ->set('filter', 'active')
+            ->filterTable('is_active', true)
             ->assertSet('paginators.page', 1);
     }
 
@@ -214,20 +221,17 @@ class CamerasTest extends TestCase
             'notify_until' => '06:00',
         ]);
 
-        Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->assertSet('editingCameraId', $camera->id)
-            ->assertSet('editName', $camera->name)
-            ->assertSet('editChannel', '13')
-            ->assertSet('editDahuaDeviceId', '')
+        Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->assertSet('data.name', $camera->name)
+            ->assertSet('data.channel', '13')
+            ->assertSet('data.dahua_device_id', null)
             ->assertSee('legacy-конфигурация камеры')
             ->assertDontSee('existing-snapshot-secret', false)
-            ->assertSet('editWebhookUsername', 'camera-13-events')
-            ->assertSet('editWebhookPassword', '')
-            ->assertSet('editingCameraHasWebhookPassword', true)
-            ->assertSet('editIsActive', $camera->is_active)
-            ->assertSet('editNotifyFrom', '21:00')
-            ->assertSet('editNotifyUntil', '06:00');
+            ->assertSet('data.webhook_username', 'camera-13-events')
+            ->assertSet('data.webhook_password', null)
+            ->assertSet('data.is_active', $camera->is_active)
+            ->assertSet('data.notify_from', '21:00')
+            ->assertSet('data.notify_until', '06:00');
     }
 
     public function test_camera_can_be_updated(): void
@@ -243,13 +247,12 @@ class CamerasTest extends TestCase
         $originalPasswordHash = $camera->webhook_password;
         $originalSnapshotCiphertext = $camera->getRawOriginal('snapshot_password');
 
-        $component = Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->set('editName', 'TEST')
-            ->set('editChannel', '7')
-            ->set('editWebhookUsername', 'new-camera-events')
-            ->set('editIsActive', false)
-            ->call('updateCamera');
+        $component = Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.name', 'TEST')
+            ->set('data.channel', '7')
+            ->set('data.webhook_username', 'new-camera-events')
+            ->set('data.is_active', false)
+            ->call('save');
 
         $component->assertHasNoErrors();
 
@@ -262,8 +265,8 @@ class CamerasTest extends TestCase
             'is_active' => false,
         ]);
 
-        $component->assertSet('editWebhookPassword', '');
-        $component->assertSet('editDahuaDeviceId', '');
+        $component->assertSet('data.webhook_password', null);
+        $component->assertSet('data.dahua_device_id', null);
 
         $this->assertSame(
             $originalSnapshotCiphertext,
@@ -282,10 +285,9 @@ class CamerasTest extends TestCase
         $camera = Camera::factory()->create(['channel' => 3]);
         $device = DahuaDevice::factory()->create(['snapshot_base_url' => 'http://assigned.test']);
 
-        $page = Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->set('editDahuaDeviceId', (string) $device->id)
-            ->call('updateCamera')
+        Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.dahua_device_id', (string) $device->id)
+            ->call('save')
             ->assertHasNoErrors();
 
         $camera->refresh();
@@ -293,9 +295,9 @@ class CamerasTest extends TestCase
         $this->assertSame('http://assigned.test', $camera->snapshot_base_url);
         $this->assertSame($device->getRawOriginal('snapshot_password'), $camera->getRawOriginal('snapshot_password'));
 
-        $page->call('startEditing', $camera->id)
-            ->set('editDahuaDeviceId', '')
-            ->call('updateCamera')
+        Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.dahua_device_id', null)
+            ->call('save')
             ->assertHasNoErrors();
 
         $camera->refresh();
@@ -310,13 +312,12 @@ class CamerasTest extends TestCase
             'webhook_password' => null,
         ]);
 
-        Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->set('editWebhookUsername', 'direct-camera-events')
-            ->set('editWebhookPassword', 'new-webhook-secret')
-            ->call('updateCamera')
+        Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.webhook_username', 'direct-camera-events')
+            ->set('data.webhook_password', 'new-webhook-secret')
+            ->call('save')
             ->assertHasNoErrors()
-            ->assertSet('editWebhookPassword', '');
+            ->assertSet('data.webhook_password', null);
 
         $camera->refresh();
 
@@ -326,12 +327,12 @@ class CamerasTest extends TestCase
 
     public function test_webhook_username_and_password_must_be_configured_together(): void
     {
-        Livewire::test('pages::cameras.index')
-            ->set('name', 'Камера без полного доступа')
-            ->set('channel', '15')
-            ->set('webhookUsername', 'incomplete-camera-events')
-            ->call('createCamera')
-            ->assertHasErrors(['webhookPassword' => 'required_with']);
+        Livewire::test(CreateCamera::class)
+            ->set('data.name', 'Камера без полного доступа')
+            ->set('data.channel', '15')
+            ->set('data.webhook_username', 'incomplete-camera-events')
+            ->call('create')
+            ->assertHasFormErrors(['webhook_password' => 'required']);
 
         $this->assertDatabaseEmpty('cameras');
     }
@@ -340,13 +341,12 @@ class CamerasTest extends TestCase
     {
         $camera = Camera::factory()->create();
 
-        Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->set('editWebhookUsername', 'camera-events')
-            ->set('editWebhookPassword', 'short')
-            ->call('updateCamera')
-            ->assertHasErrors(['editWebhookPassword' => 'min'])
-            ->assertSee('новый пароль webhook');
+        Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.webhook_username', 'camera-events')
+            ->set('data.webhook_password', 'short')
+            ->call('save')
+            ->assertHasFormErrors(['webhook_password' => 'min'])
+            ->assertSee('Новый пароль webhook');
 
         $camera->refresh();
 
@@ -359,12 +359,12 @@ class CamerasTest extends TestCase
         $device = DahuaDevice::factory()->create();
         Camera::factory()->for($device)->create(['channel' => 13]);
 
-        Livewire::test('pages::cameras.index')
-            ->set('name', 'Другая камера')
-            ->set('channel', '13')
-            ->set('dahuaDeviceId', (string) $device->id)
-            ->call('createCamera')
-            ->assertHasErrors(['channel']);
+        Livewire::test(CreateCamera::class)
+            ->set('data.name', 'Другая камера')
+            ->set('data.channel', '13')
+            ->set('data.dahua_device_id', (string) $device->id)
+            ->call('create')
+            ->assertHasFormErrors(['channel']);
 
         $this->assertDatabaseCount('cameras', 1);
     }
@@ -375,11 +375,11 @@ class CamerasTest extends TestCase
         $secondDevice = DahuaDevice::factory()->create(['snapshot_base_url' => 'http://second-camera.test']);
         Camera::factory()->for($firstDevice)->create(['channel' => 1, 'snapshot_base_url' => 'http://first-camera.test']);
 
-        Livewire::test('pages::cameras.index')
-            ->set('name', 'Вторая камера')
-            ->set('channel', '1')
-            ->set('dahuaDeviceId', (string) $secondDevice->id)
-            ->call('createCamera')
+        Livewire::test(CreateCamera::class)
+            ->set('data.name', 'Вторая камера')
+            ->set('data.channel', '1')
+            ->set('data.dahua_device_id', (string) $secondDevice->id)
+            ->call('create')
             ->assertHasNoErrors();
 
         $this->assertDatabaseCount('cameras', 2);
@@ -387,7 +387,7 @@ class CamerasTest extends TestCase
 
     public function test_snapshot_base_url_must_not_contain_a_path_or_query(): void
     {
-        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $this->actingAs(User::factory()->create());
 
         Livewire::test(CreateDahuaDevice::class)
             ->fillForm([
@@ -410,14 +410,13 @@ class CamerasTest extends TestCase
             'is_active' => true,
         ]);
 
-        $component = Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->set('editName', '')
-            ->set('editIsActive', false)
-            ->call('updateCamera');
+        $component = Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.name', '')
+            ->set('data.is_active', false)
+            ->call('save');
 
-        $component->assertHasErrors([
-            'editName' => 'required',
+        $component->assertHasFormErrors([
+            'name' => 'required',
         ]);
 
         $this->assertDatabaseHas('cameras', [
@@ -425,8 +424,6 @@ class CamerasTest extends TestCase
             'name' => 'Тестовая камера №1',
             'is_active' => true,
         ]);
-
-        $component->assertNotDispatched('modal-close');
     }
 
     public function test_selecting_camera_for_deletion_loads_its_values(): void
@@ -436,13 +433,10 @@ class CamerasTest extends TestCase
             'is_active' => true,
         ]);
 
-        Livewire::test('pages::cameras.index')
-            ->call('startDeleting', $camera->id)
-            ->assertSee(__('Are you sure you want to delete the camera :name?', [
-                'name' => $camera->name,
-            ]))
-            ->assertSet('deletingCameraId', $camera->id)
-            ->assertSet('deletingCameraName', $camera->name);
+        Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->mountAction('delete')
+            ->assertActionMounted('delete')
+            ->assertSee($camera->name);
 
         $this->assertDatabaseHas('cameras', [
             'id' => $camera->id,
@@ -463,19 +457,13 @@ class CamerasTest extends TestCase
             'is_active' => false,
         ]);
 
-        $component = Livewire::test('pages::cameras.index')
-            ->call('startDeleting', $camera1->id)
-            ->call('deleteCamera');
+        Livewire::test(EditCamera::class, ['record' => $camera1->id])->callAction('delete')->assertHasNoActionErrors();
 
         $this->assertDatabaseMissing('cameras', [
             'id' => $camera1->id,
             'name' => $camera1->name,
             'is_active' => $camera1->is_active,
         ]);
-
-        $component->assertSet('deletingCameraId', null);
-        $component->assertSet('deletingCameraName', '');
-        $component->assertDispatched('modal-close', name: 'delete-camera');
 
         $this->assertDatabaseHas('cameras', [
             'id' => $camera2->id,
@@ -493,12 +481,11 @@ class CamerasTest extends TestCase
             'notify_until' => null,
         ]);
 
-        $component = Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id);
+        $component = Livewire::test(EditCamera::class, ['record' => $camera->id]);
 
-        $component->assertSet('editNotifyFrom', '');
+        $component->assertSet('data.notify_from', null);
 
-        $component->assertSet('editNotifyUntil', '');
+        $component->assertSet('data.notify_until', null);
     }
 
     public function test_save_camera_window(): void
@@ -508,11 +495,10 @@ class CamerasTest extends TestCase
             'is_active' => true,
         ]);
 
-        $component = Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->set('editNotifyFrom', '21:00')
-            ->set('editNotifyUntil', '06:00')
-            ->call('updateCamera');
+        $component = Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.notify_from', '21:00')
+            ->set('data.notify_until', '06:00')
+            ->call('save');
 
         $component->assertHasNoErrors();
 
@@ -534,11 +520,10 @@ class CamerasTest extends TestCase
             'notify_until' => '06:00',
         ]);
 
-        $component = Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->set('editNotifyFrom', '')
-            ->set('editNotifyUntil', '')
-            ->call('updateCamera');
+        $component = Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.notify_from', null)
+            ->set('data.notify_until', null)
+            ->call('save');
 
         $component->assertHasNoErrors();
 
@@ -556,13 +541,12 @@ class CamerasTest extends TestCase
             'is_active' => true,
         ]);
 
-        $component = Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->set('editNotifyFrom', '21:00')
-            ->call('updateCamera');
+        $component = Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.notify_from', '21:00')
+            ->call('save');
 
-        $component->assertHasErrors(
-            ['editNotifyUntil' => 'required_with']
+        $component->assertHasFormErrors(
+            ['notify_until' => 'required_with']
         );
 
         $this->assertDatabaseHas('cameras', [
@@ -570,8 +554,6 @@ class CamerasTest extends TestCase
             'notify_from' => null,
             'notify_until' => null,
         ]);
-
-        $component->assertNotDispatched('modal-close');
     }
 
     public function test_equal_camera_notification_window_boundaries_are_rejected(): void
@@ -581,14 +563,13 @@ class CamerasTest extends TestCase
             'is_active' => true,
         ]);
 
-        $component = Livewire::test('pages::cameras.index')
-            ->call('startEditing', $camera->id)
-            ->set('editNotifyFrom', '21:00')
-            ->set('editNotifyUntil', '21:00')
-            ->call('updateCamera');
+        $component = Livewire::test(EditCamera::class, ['record' => $camera->id])
+            ->set('data.notify_from', '21:00')
+            ->set('data.notify_until', '21:00')
+            ->call('save');
 
-        $component->assertHasErrors([
-            'editNotifyFrom' => 'different',
+        $component->assertHasFormErrors([
+            'notify_from' => 'different',
         ]);
 
         $this->assertDatabaseHas('cameras', [
@@ -596,7 +577,5 @@ class CamerasTest extends TestCase
             'notify_from' => null,
             'notify_until' => null,
         ]);
-
-        $component->assertNotDispatched('modal-close');
     }
 }

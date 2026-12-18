@@ -13,6 +13,8 @@ understand the problem
 
 ## Модернизация
 
+Администрирование объединено в Filament на `/admin`. Отдельные страницы обзора, камер и клиентов удалены. Старые ссылки открывают соответствующие разделы панели.
+
 Текущая работа ведётся по [плану модернизации](REWRITE_PLAN.md). Phase 0 завершён. Phase 1 закрыт на `73ed2b1` (GitHub Actions #84). Phase 2 подтверждён на `24ff56c` (GitHub Actions #85). Phase 3 добавляет [источники, наблюдения и атомарный приём](IVS_EVENT_FLOW.md). Phase 4 добавляет [приватный архив, crop и композицию JPEG](IMAGE_PROCESSING.md). После контрольной точки A и реализации [сетевой политики](NETWORK_SECURITY.md) идёт Phase 5.4. На тестовом NVR для вторжения в область с AI by Recorder подтверждены IVS, оба JPEG через Snap Manager и поступление новых событий после повторной подписки. При [прямом подключении к IPC](DAHUA_IPC_HARDWARE_TEST_RESULTS.md) для пересечения линии получен один кадр на событие. В [Phase 5.4-C/D](DAHUA_JPEG_COMPATIBILITY.md) испытана коррекция COM на отдельных копиях и подготовлен контракт для внедрения. При парной проверке AI by Camera через канал 7 регистратор дважды передал тот же обзор, что и IPC, и дополнительный target. Phase 5.5–5.6 реализует один активный маршрут и универсальную подписку Snap Manager. Координаты остаются неподтверждёнными, цифровой crop отложен. Следующий шаг — аппаратная приёмка Phase 5.7. [ADR](DAHUA_INTEGRATION_DECISION.md) [Результаты испытаний NVR](DAHUA_HARDWARE_TEST_RESULTS.md) [План стенда](DAHUA_HARDWARE_TEST_PLAN.md) Production-развёртывание ожидает отдельного согласования. Нумерация ниже относится к предыдущим этапам разработки.
 
 ## Current progress
@@ -241,3 +243,7 @@ Before adding a new tool, abstraction, or service, ask:
 2. Can Laravel already solve it with something present?
 3. Does introducing it improve understanding?
 4. Is this the right time, or can it wait?
+
+## Приёмка Phase 5.7
+
+Phase 5.7 подтвердила живой транспорт A/B/C и живой путь B/C до fake MAX с настоящей очередью. Для A подтверждены RuleID и офлайн-путь свежей диагностической пары. Для закрытия приёмки нужен контролируемый IVS в рабочем режиме. Настоящая тестовая отправка согласуется отдельно. [Результаты](DAHUA_HARDWARE_ACCEPTANCE.md)

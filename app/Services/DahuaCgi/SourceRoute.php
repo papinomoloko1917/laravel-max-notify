@@ -24,7 +24,7 @@ final readonly class SourceRoute
         ]));
     }
 
-    public static function configuredOrigin(CameraEventSource $source): string
+    public static function configuredOrigin(CameraEventSource $source, bool $discoverRule = false): string
     {
         $device = $source->dahuaDevice;
         $origin = DahuaOrigin::normalize($device?->snapshot_base_url);
@@ -32,7 +32,7 @@ final readonly class SourceRoute
             || $origin === null || ! filled($device->snapshot_username) || ! filled($device->snapshot_password)
             || ! in_array($source->event_code, SnapEvent::CODES, true) || ! isset(SnapEvent::ACTIONS[$source->action_policy])
             || ! in_array($source->image_layout, ['single', 'ranged'], true) || $source->source_channel < 1
-            || $source->hardware_channel === null || $source->hardware_rule_id === null
+            || $source->hardware_channel === null || (! $discoverRule && $source->hardware_rule_id === null)
             || ! $source->camera()->whereHas('rules', fn ($query) => $query->where('code', $source->rule_code))->exists()) {
             throw new UnexpectedValueException('cgi_configuration');
         }
@@ -41,9 +41,9 @@ final readonly class SourceRoute
     }
 
     /** Validate settings without requesting HTTP or resolving a device hostname. */
-    public function checkConfiguration(CameraEventSource $source): void
+    public function checkConfiguration(CameraEventSource $source, bool $discoverRule = false): void
     {
-        $this->network->check(self::configuredOrigin($source), resolve: false);
+        $this->network->check(self::configuredOrigin($source, $discoverRule), resolve: false);
     }
 
     public function activate(int $sourceId): void

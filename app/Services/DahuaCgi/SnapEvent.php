@@ -45,7 +45,7 @@ final class SnapEvent
      * @param  array<string, string>  $fields
      * @return array{array<string, mixed>, CameraEventImages}|null
      */
-    public static function normalize(CameraEventSource $source, array $fields, string $binary): ?array
+    public static function normalize(CameraEventSource $source, array $fields, string $binary, bool $discoverRule = false): ?array
     {
         $code = $fields['EventBaseInfo.Code'] ?? null;
         if ($code === null || ($fields['Code'] ?? $code) !== $code) {
@@ -53,10 +53,11 @@ final class SnapEvent
         }
         if ($code !== $source->event_code || ($fields['EventBaseInfo.Action'] ?? null) !== 'Start'
             || self::number($fields['Channel'] ?? '') !== $source->hardware_channel
-            || self::number($fields['RuleID'] ?? '') !== $source->hardware_rule_id
-            || ! self::allowsAction($source, $fields)) {
+            || (! $discoverRule && (self::number($fields['RuleID'] ?? '') !== $source->hardware_rule_id
+                || ! self::allowsAction($source, $fields)))) {
             return null;
         }
+        self::number($fields['RuleID'] ?? '');
         $eventId = $fields['EventID'] ?? '';
         if (($fields['CountInGroup'] ?? null) !== '1' || ! in_array($fields['IndexInGroup'] ?? '1', ['0', '1'], true)
             || preg_match('/\A[A-Za-z0-9._:-]{1,128}\z/D', $eventId) !== 1) {

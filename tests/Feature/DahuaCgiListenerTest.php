@@ -145,6 +145,15 @@ test('each verified CGI layout reaches a database job and exactly one MAX JPEG',
     $job = unserialize($payload['data']['command'], ['allowed_classes' => [ProcessCameraEvent::class]]);
     $job->handle(app(CameraEventSnapshotStore::class), app(MaxClient::class), new MaxNotificationMessage);
     Http::assertSentCount(3);
+    if ($kind === 'forwarded') {
+        Livewire\Livewire::test('pages::events.index')
+            ->call('showDetails', $event->id)
+            ->assertSee('Нормализованный обзор')
+            ->assertSee('Оригинальный крупный план')
+            ->assertSee('Композиция')
+            ->assertSee('Приватный карантин')
+            ->assertDontSee(route('events.images.show', [$event, $original]), false);
+    }
     expect($event->fresh()->recipients_sent)->toBe(1)
         ->and($event->images()->where('kind', 'digital_crop')->exists())->toBeFalse()
         ->and($event->images()->where('kind', 'composite')->sole()->secondary_image_id === null)->toBe($target === null);
@@ -347,8 +356,8 @@ test('history retention removes normalized image lineage before cascading observ
     Storage::disk('local')->assertMissing($paths);
 });
 
-test('diagnostic command reconnects over Digest and validates events without reserving or queuing', function () {
-    $source = cgiTestSource();
+test('diagnostic command reconnects over Digest with an interleaved heartbeat and validates events without reserving or queuing', function (bool $forceDiagnostic) {
+    $source = cgiTestSource(mode: $forceDiagnostic ? 'active' : 'diagnostic');
     $peer = (new Process([PHP_BINARY, base_path('tests/Fixtures/snap-manager-loopback.php'), 'reconnect']))->setTimeout(10);
     $peer->start();
     $address = '';
@@ -375,17 +384,19 @@ test('diagnostic command reconnects over Digest and validates events without res
                 }
             },
         );
-        $this->artisan('dahua:listen', ['source' => $source->id])
+        $this->artisan('dahua:listen', ['source' => $source->id, '--diagnostic' => $forceDiagnostic])
             ->expectsOutputToContain('event validated, correction=none, target=no')
             ->assertSuccessful();
         expect($disconnects)->toBe(['cgi_stream_closed', 'cgi_stream_closed'])->and($peer->wait())->toBe(0);
         $this->assertDatabaseEmpty('camera_events');
+        $this->assertDatabaseEmpty('camera_event_observations');
+        $this->assertDatabaseEmpty('camera_event_images');
         $this->assertDatabaseEmpty('jobs');
         Http::assertNothingSent();
     } finally {
         $peer->stop();
     }
-});
+})->with([false, true]);
 
 test('a second listener for the same source cannot start while the shared lock is held', function () {
     $source = cgiTestSource();
@@ -401,4 +412,42 @@ test('a second listener for the same source cannot start while the shared lock i
     } finally {
         fclose($owner);
     }
+});
+
+test('a ranged recorder event fails closed if either validated slice is not a JPEG', function (bool $damageOverview) {
+    $source = cgiTestSource('recorder', 'active');
+    $overview = syntheticEventJpeg(320, 180);
+    $target = syntheticEventJpeg(120, 120, 'target');
+    $message = cgiTestFrame(
+        $source,
+        $damageOverview ? substr($overview, 0, -2) : $overview,
+        $damageOverview ? $target : substr($target, 0, -2),
+    );
+
+    expect(cgiTestIngest($source, $message))->toBe(IngestionResult::Unavailable)
+        ->and(CameraEvent::sole()->ingestion_status)->toBe('failed');
+    $this->assertDatabaseEmpty('camera_event_images');
+    $this->assertDatabaseEmpty('jobs');
+    expect(Storage::disk('local')->allFiles('camera-event-images'))->toBe([]);
+    Http::assertNothingSent();
+})->with([false, true]);
+
+test('recorder action profiles filter on event action and preserve distinct event IDs for one object', function () {
+    $source = cgiTestSource('recorder', 'active');
+    $overview = syntheticEventJpeg(320, 180);
+    $target = syntheticEventJpeg(120, 120, 'target');
+    $appear = ['Action' => 'Appear', 'Object.Action' => 'Stay', 'EventID' => '41', 'Object.ObjectID' => '99'];
+    $cross = ['Action' => 'Cross'] + $appear;
+
+    expect(cgiTestFrame($source, $overview, $target, $appear))->toBeNull()
+        ->and(cgiTestIngest($source, cgiTestFrame($source, $overview, $target, $cross)))->toBe(IngestionResult::Accepted);
+    $next = ['EventID' => '42'] + $cross;
+    expect(cgiTestIngest($source, cgiTestFrame($source, $overview, $target, $next)))->toBe(IngestionResult::Accepted)
+        ->and(cgiTestIngest($source, cgiTestFrame($source, $overview, $target, $next)))->toBe(IngestionResult::Ignored);
+
+    $source->update(['action_policy' => 'event_appear']);
+    $source->refresh();
+    expect(cgiTestFrame($source, $overview, $target, $cross))->toBeNull()
+        ->and(cgiTestFrame($source, $overview, $target, $appear))->not->toBeNull();
+    $this->assertDatabaseCount('jobs', 2);
 });

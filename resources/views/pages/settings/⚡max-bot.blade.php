@@ -64,15 +64,14 @@ new #[Title('Настройка MAX-бота')] class extends Component
     }
 }; ?>
 
-<section class="w-full">
-    @include('partials.settings-heading')
+<section class="w-full max-w-2xl">
+    <flux:heading size="xl" level="1">Настройки MAX</flux:heading>
+    <flux:subheading class="mt-2">
+        Один бот отправляет уведомления со всех камер.
+        <flux:link href="https://dev.max.ru/docs/chatbots/bots-create/create" target="_blank" rel="noopener noreferrer">Как создать бота в MAX</flux:link>
+    </flux:subheading>
 
-    <flux:heading level="2" class="sr-only">Настройка MAX-бота</flux:heading>
-
-    <x-pages::settings.layout
-        heading="MAX-бот"
-        subheading="Подключите единственного бота, через которого приложение отправляет уведомления"
-    >
+    <div class="mt-6 rounded-xl bg-white p-6 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-900 dark:ring-white/10">
         @if ($botName !== null)
             <div class="mb-6 rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
                 <flux:heading size="sm">Подключённый бот</flux:heading>
@@ -104,5 +103,5 @@ new #[Title('Настройка MAX-бота')] class extends Component
                 {{ $botName === null ? 'Подключить бота' : 'Заменить бота' }}
             </flux:button>
         </form>
-    </x-pages::settings.layout>
+    </div>
 </section>
