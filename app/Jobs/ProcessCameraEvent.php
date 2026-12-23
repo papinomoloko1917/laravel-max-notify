@@ -5,10 +5,10 @@ namespace App\Jobs;
 use App\Models\Camera;
 use App\Models\CameraEvent;
 use App\Services\CameraEvents\Images\CameraEventImageComposer;
-use App\Services\CameraEvents\Images\CameraEventImageProcessor;
 use App\Services\CameraEvents\Images\CameraEventImageValidator;
 use App\Services\CameraEventSnapshotStore;
 use App\Services\MaxClient;
+use App\Services\MaxDelivery\DeliveryProcessor;
 use App\Services\MaxNotificationMessage;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -17,6 +17,7 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Str;
 use Throwable;
 
 class ProcessCameraEvent implements ShouldQueue
@@ -49,6 +50,23 @@ class ProcessCameraEvent implements ShouldQueue
         MaxNotificationMessage $notificationMessage,
     ): void {
         $cameraEvent = CameraEvent::find($this->cameraEventId);
+        if ($cameraEvent?->status !== 'pending' && $cameraEvent !== null) {
+            return;
+        }
+        if ($cameraEvent?->uses_image_archive) {
+            app(DeliveryProcessor::class)->process($cameraEvent, $this->cameraId, $maxClient, $notificationMessage);
+
+            return;
+        }
+
+        // Old snapshots are single-use. A duplicate must not delete the owner's file.
+        if ($cameraEvent && ! CameraEvent::whereKey($cameraEvent->id)->where('status', 'pending')
+            ->whereNull('delivery_owner')->where('recipients_total', 0)->where('recipients_sent', 0)
+            ->update(['delivery_owner' => (string) Str::uuid()])) {
+            return;
+        }
+
+        // Compatibility only for the pre-archive queue format.
         try {
             if ($cameraEvent === null) {
                 throw (new ModelNotFoundException)->setModel(CameraEvent::class, $this->cameraEventId);
@@ -73,7 +91,7 @@ class ProcessCameraEvent implements ShouldQueue
         MaxNotificationMessage $notificationMessage,
     ): void {
         $camera = Camera::query()
-            ->with('clients')
+            ->with(['clients' => fn ($query) => $query->where('clients.is_active', true)])
             ->whereKey($this->cameraId)
             ->first();
 
@@ -109,20 +127,14 @@ class ProcessCameraEvent implements ShouldQueue
             return;
         }
 
-        $cameraEvent->update([
-            'recipients_total' => $clients->count(),
-        ]);
+        $cameraEvent->update(['recipients_total' => $clients->count()]);
 
-        $jpeg = $cameraEvent->uses_image_archive
-            ? app(CameraEventImageProcessor::class)->prepare($cameraEvent)
-            : $snapshotStore->get($this->cameraEventId);
-        if (! $cameraEvent->uses_image_archive) {
-            $info = app(CameraEventImageValidator::class)->validate($jpeg);
-            if ($info['width'] > 7680 || $info['height'] > 7680) {
-                $jpeg = app(CameraEventImageComposer::class)->compose([[
-                    'kind' => 'fallback_snapshot', 'width' => $info['width'], 'height' => $info['height'], 'bytes' => $jpeg,
-                ]], '');
-            }
+        $jpeg = $snapshotStore->get($this->cameraEventId);
+        $info = app(CameraEventImageValidator::class)->validate($jpeg);
+        if ($info['width'] > 7680 || $info['height'] > 7680) {
+            $jpeg = app(CameraEventImageComposer::class)->compose([[
+                'kind' => 'fallback_snapshot', 'width' => $info['width'], 'height' => $info['height'], 'bytes' => $jpeg,
+            ]], '');
         }
 
         $uploadUrl = $maxClient->createImageUploadUrl();
@@ -156,6 +168,9 @@ class ProcessCameraEvent implements ShouldQueue
     {
         $cameraEvent = CameraEvent::find($this->cameraEventId);
 
+        if ($cameraEvent?->uses_image_archive || ($cameraEvent && $cameraEvent->status !== 'pending')) {
+            return;
+        }
         if ($cameraEvent?->uses_image_archive !== true) {
             app(CameraEventSnapshotStore::class)->delete($this->cameraEventId);
         }

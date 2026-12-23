@@ -1,6 +1,8 @@
 <?php
 
 use App\Models\CameraEvent;
+use App\Models\MaxDelivery;
+use App\Services\MaxDelivery\DeliveryReview;
 use App\Models\CameraEventSource;
 use App\Models\CameraEventImage;
 use App\Services\CameraEvents\Images\CameraEventImageRetention;
@@ -48,6 +50,7 @@ new #[Title('История событий')] class extends Component
         return CameraEvent::with([
             'observations' => fn ($query) => $query->orderBy('id'),
             'images.observation:id,received_at',
+            'deliveries' => fn ($query) => $query->orderBy('id'),
         ])->find($this->selectedEventId);
     }
 
@@ -56,6 +59,16 @@ new #[Title('История событий')] class extends Component
         $event = CameraEvent::findOrFail($eventId);
 
         $this->selectedEventId = $event->id;
+    }
+
+    public function reviewDelivery(int $id, int $attempts, string $decision): void
+    {
+        abort_unless(auth()->check() && $this->selectedEventId, 403);
+        $ok = app(DeliveryReview::class)->decide($this->selectedEventId, $id, $attempts, $decision, (int) auth()->id());
+        unset($this->selectedEvent, $this->events);
+        if (! $ok) {
+            $this->addError('delivery', 'Действие недоступно. Проверьте статус доставки, привязку получателя и срок хранения изображения.');
+        }
     }
 
     public function clearProcessedHistory(): void
@@ -258,6 +271,45 @@ new #[Title('История событий')] class extends Component
                         </flux:heading>
                     </div>
                 </div>
+
+                @if ($this->selectedEvent->deliveries->isNotEmpty())
+                    <section class="space-y-3">
+                        <flux:heading>Доставка MAX · {{ $this->selectedEvent->recipients_total }} получателей</flux:heading>
+                        @php($counts = $this->selectedEvent->deliveries->countBy('status'))
+                        <div class="flex flex-wrap gap-2">
+                            @foreach (MaxDelivery::LABELS as $state => $label)
+                                <flux:badge size="sm">{{ $label }} · {{ $counts->get($state, 0) }}</flux:badge>
+                            @endforeach
+                        </div>
+                        @error('delivery') <flux:text variant="danger">{{ $message }}</flux:text> @enderror
+                        @foreach ($this->selectedEvent->deliveries as $delivery)
+                            <div wire:key="delivery-{{ $delivery->id }}" class="space-y-2 border-t pt-2">
+                                <flux:heading size="sm">Клиент #{{ $delivery->client_id }} · {{ MaxDelivery::LABELS[$delivery->status] }} · попыток {{ $delivery->attempts }}</flux:heading>
+                                <flux:text>
+                                    {{ $delivery->error_code }}
+                                    @if ($when = $delivery->delivered_at ?? $delivery->next_attempt_at)
+                                        {{ $delivery->delivered_at ? ($delivery->message_id ? 'Ответ MAX' : 'Подтверждено оператором') : 'Следующая попытка' }}
+                                        {{ date('d.m.Y H:i:s T', $when) }}
+                                    @endif
+                                </flux:text>
+                                @foreach ($delivery->decisions as $entry)
+                                    <flux:text>Оператор #{{ $entry['operator_id'] }} · {{ date('d.m.Y H:i:s T', $entry['at']) }} · {{ $entry['decision'] }} · {{ $entry['error'] }}</flux:text>
+                                @endforeach
+                                @if ($this->selectedEvent->status === 'failed')
+                                    @if ($delivery->status === 'unknown')
+                                        <flux:text>Сначала проверьте диалог MAX. Если результат неясен, оставьте доставку без изменений.</flux:text>
+                                        <flux:button size="xs" wire:click="reviewDelivery({{ $delivery->id }}, {{ $delivery->attempts }}, 'confirmed_sent')"
+                                            wire:confirm="Вы нашли это сообщение в MAX? Доставка будет отмечена вручную без отправки.">Сообщение найдено</flux:button>
+                                    @endif
+                                    @if (in_array($delivery->status, ['failed', 'unknown'], true) && !$this->selectedEvent->images_removed_at)
+                                        <flux:button size="xs" wire:click="reviewDelivery({{ $delivery->id }}, {{ $delivery->attempts }}, '{{ $delivery->status === 'unknown' ? 'confirmed_absent' : 'retry' }}')"
+                                            wire:confirm="Вы проверили, что сообщение отсутствует в MAX? Разрешить повтор для клиента #{{ $delivery->client_id }}? При ошибке сверки возможен дубль.">Повторить только этому клиенту</flux:button>
+                                    @endif
+                                @endif
+                            </div>
+                        @endforeach
+                    </section>
+                @endif
 
                 <div class="space-y-3">
                     <flux:heading size="sm">Наблюдения ({{ $this->selectedEvent->observations->count() }})</flux:heading>

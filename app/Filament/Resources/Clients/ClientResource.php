@@ -12,10 +12,12 @@ use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 
@@ -41,6 +43,7 @@ class ClientResource extends Resource
                 ->rule('integer')
                 ->unique()
                 ->formatStateUsing(fn (mixed $state): ?string => $state === null ? null : (string) $state),
+            Toggle::make('is_active')->label('Получать уведомления')->default(true),
             Select::make('cameras')
                 ->label('Назначенные камеры')
                 ->multiple()
@@ -67,6 +70,7 @@ class ClientResource extends Resource
             ->columns([
                 TextColumn::make('name')->label('Название')->searchable()->sortable(),
                 TextColumn::make('max_chat_id')->label('MAX chat ID'),
+                IconColumn::make('is_active')->label('Уведомления')->boolean(),
                 TextColumn::make('cameras_count')->label('Камеры')->counts('cameras'),
             ])
             ->recordActions([ViewAction::make(), EditAction::make()]);

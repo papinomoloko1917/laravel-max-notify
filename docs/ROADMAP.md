@@ -15,9 +15,13 @@ understand the problem
 
 Администрирование объединено в Filament на `/admin`. Отдельные страницы обзора, камер и клиентов удалены. Старые ссылки открывают соответствующие разделы панели.
 
-Текущая работа ведётся по [плану модернизации](REWRITE_PLAN.md). Phase 0 завершён. Phase 1 закрыт на `73ed2b1` (GitHub Actions #84). Phase 2 подтверждён на `24ff56c` (GitHub Actions #85). Phase 3 добавляет [источники, наблюдения и атомарный приём](IVS_EVENT_FLOW.md). Phase 4 добавляет [приватный архив, crop и композицию JPEG](IMAGE_PROCESSING.md). После контрольной точки A и реализации [сетевой политики](NETWORK_SECURITY.md) идёт Phase 5.4. На тестовом NVR для вторжения в область с AI by Recorder подтверждены IVS, оба JPEG через Snap Manager и поступление новых событий после повторной подписки. При [прямом подключении к IPC](DAHUA_IPC_HARDWARE_TEST_RESULTS.md) для пересечения линии получен один кадр на событие. В [Phase 5.4-C/D](DAHUA_JPEG_COMPATIBILITY.md) испытана коррекция COM на отдельных копиях и подготовлен контракт для внедрения. При парной проверке AI by Camera через канал 7 регистратор дважды передал тот же обзор, что и IPC, и дополнительный target. Phase 5.5–5.6 реализует один активный маршрут и универсальную подписку Snap Manager. Координаты остаются неподтверждёнными, цифровой crop отложен. Следующий шаг — аппаратная приёмка Phase 5.7. [ADR](DAHUA_INTEGRATION_DECISION.md) [Результаты испытаний NVR](DAHUA_HARDWARE_TEST_RESULTS.md) [План стенда](DAHUA_HARDWARE_TEST_PLAN.md) Production-развёртывание ожидает отдельного согласования. Нумерация ниже относится к предыдущим этапам разработки.
+Текущая работа ведётся по [плану модернизации](REWRITE_PLAN.md). Phase 0 завершён. Phase 1 закрыт на `73ed2b1` (GitHub Actions #84). Phase 2 подтверждён на `24ff56c` (GitHub Actions #85). Phase 3 добавляет [источники, наблюдения и атомарный приём](IVS_EVENT_FLOW.md). Phase 4 добавляет [приватный архив, crop и композицию JPEG](IMAGE_PROCESSING.md). После контрольной точки A и реализации [сетевой политики](NETWORK_SECURITY.md) идёт Phase 5.4. На тестовом NVR для вторжения в область с AI by Recorder подтверждены IVS, оба JPEG через Snap Manager и поступление новых событий после повторной подписки. При [прямом подключении к IPC](DAHUA_IPC_HARDWARE_TEST_RESULTS.md) для пересечения линии получен один кадр на событие. В [Phase 5.4-C/D](DAHUA_JPEG_COMPATIBILITY.md) испытана коррекция COM на отдельных копиях и подготовлен контракт для внедрения. При парной проверке AI by Camera через канал 7 регистратор дважды передал тот же обзор, что и IPC, и дополнительный target. Phase 5.5–5.6 реализует один активный маршрут и универсальную подписку Snap Manager. Координаты остаются неподтверждёнными, цифровой crop отложен. Приёмка Phase 5.7 продолжается отдельно для A. [ADR](DAHUA_INTEGRATION_DECISION.md) [Результаты испытаний NVR](DAHUA_HARDWARE_TEST_RESULTS.md) [План стенда](DAHUA_HARDWARE_TEST_PLAN.md) Production-развёртывание ожидает отдельного согласования. Нумерация ниже относится к предыдущим этапам разработки.
 
-## Current progress
+Действующая нумерация определена в [плане модернизации](REWRITE_PLAN.md). Phase 5 отвечает за Dahua, Phase 6 за [надёжную доставку MAX](MAX_DELIVERY_RELIABILITY.md), Phase 7 за мониторинг и Phase 8 за production. В Phase 6 реализованы реестр получателей, ограниченные повторы, восстановление и ручная сверка. Профиль B принят. Для контрольной точки D нужен живой проход A на канале 13.
+
+## История первоначальной разработки
+
+Обозначения Phase 0–28 в этом разделе относятся к первоначальному плану. Например, исторический этап 6 вводил клиентов. Описания фиксируют решения на тот момент, включая прежний запрет любых повторов.
 
 As of 2026-10-16:
 
@@ -48,19 +52,19 @@ As of 2026-10-16:
 
 This section records progress only. Later phases remain direction, not requirements for the current branch.
 
-## Phase 0 — Inspect the fresh Laravel project
+## Исторический этап 0 — Inspect the fresh Laravel project
 
 Learn the Laravel directory structure, `composer.json`, `package.json`, `.env` vs `.env.example`, Starter Kit contents, and current `compose.yaml`.
 
 Exit: we know exactly what the installer created.
 
-## Phase 1 — Git and Sail workflow
+## Исторический этап 1 — Git and Sail workflow
 
 Learn Git workflow for three machines and Sail basics.
 
 Exit: the application starts through Sail and setup is documented.
 
-## Phase 2 — PostgreSQL connection
+## Исторический этап 2 — PostgreSQL connection
 
 Learn Laravel DB configuration, PostgreSQL service names, migrations, and rollback.
 
@@ -68,7 +72,7 @@ Exit: Laravel connects to PostgreSQL and migrations work.
 
 Adminer may be added here if a visual DB tool would help. It is optional.
 
-## Phase 3 — Understand the domain
+## Исторический этап 3 — Understand the domain
 
 Before creating tables, describe the concepts in plain language:
 
@@ -79,35 +83,35 @@ Before creating tables, describe the concepts in plain language:
 
 Resolve only what is needed for the first model.
 
-## Phase 4 — First Camera migration
+## Исторический этап 4 — First Camera migration
 
 Learn migrations, PostgreSQL column types, nullable/default, indexes/unique constraints, timestamps.
 
 Exit: minimal useful Camera schema with a reason for every column.
 
-## Phase 5 — Camera Eloquent model
+## Исторический этап 5 — Camera Eloquent model
 
 Learn Eloquent, mass assignment, casts, factories, and a small DB test.
 
-## Phase 6 — Clients and relationships
+## Исторический этап 6 — Clients and relationships
 
 Learn foreign keys, pivot tables, and many-to-many Eloquent relationships.
 
 Likely relation: Camera ↔ Client = many-to-many.
 
-## Phase 7 — Authentication and admin shell
+## Исторический этап 7 — Authentication and admin shell
 
 Learn the Livewire Starter Kit, protected routes, Livewire pages, and Flux UI basics.
 
-## Phase 8 — Camera management UI
+## Исторический этап 8 — Camera management UI
 
 Learn Livewire state, validation, forms, Flux UI, and secure camera credential handling.
 
-## Phase 9 — Client management UI
+## Исторический этап 9 — Client management UI
 
 Learn relationship editing, Livewire forms, and validation.
 
-## Phase 10 — Dahua webhook with HTTP/Postman
+## Исторический этап 10 — Dahua webhook with HTTP/Postman
 
 Learn HTTP method, URL, query parameters, headers, body, status codes, and machine-to-machine requests.
 
@@ -121,33 +125,33 @@ Dahua docs/real behavior
 
 Exit: we can manually reproduce a representative Dahua request.
 
-## Phase 11 — Minimal synchronous webhook
+## Исторический этап 11 — Minimal synchronous webhook
 
 Learn routing, controller responsibility, validation, authentication/shared secrets, logging, and feature tests.
 
 Do not introduce queues yet.
 
-## Phase 12 — Event filtering and time windows
+## Исторический этап 12 — Event filtering and time windows
 
 Learn business rules, testable services/actions, and time-window edge cases.
 
-## Phase 13 — Explore Dahua HTTP API
+## Исторический этап 13 — Explore Dahua HTTP API
 
 Learn outgoing HTTP requests, digest auth, timeouts, snapshot endpoint, and Postman where useful.
 
-## Phase 14 — Dahua client + `Http::fake()`
+## Исторический этап 14 — Dahua client + `Http::fake()`
 
 Learn Laravel HTTP Client, service boundaries, fake responses, and exceptions.
 
-## Phase 15 — Explore MAX Messenger API
+## Исторический этап 15 — Explore MAX Messenger API
 
 Learn authentication, upload workflow, message sending, and request/response inspection in Postman.
 
-## Phase 16 — MAX client + `Http::fake()`
+## Исторический этап 16 — MAX client + `Http::fake()`
 
 Learn multi-step external API workflows, uploads, error handling, and fake responses.
 
-## Phase 17 — Observe synchronous limitations
+## Исторический этап 17 — Observe synchronous limitations
 
 Intentionally observe the cost of:
 
@@ -155,25 +159,25 @@ webhook → snapshot → MAX upload → MAX send → response
 
 Exit: explain why background processing is useful.
 
-## Phase 18 — Laravel Queue
+## Исторический этап 18 — Laravel Queue
 
 Learn jobs, dispatch, workers, retries, timeouts, failed jobs, and idempotency.
 
 Start with Laravel's already configured database queue so the job lifecycle is visible without adding infrastructure. Choose a different backend only after its benefit is understood.
 
-## Phase 19 — Redis
+## Исторический этап 19 — Redis
 
 Evaluate Redis against the now-understood queue use-case and introduce it if its operational benefits justify another service.
 
 Learn Redis basics, queue backend, Sail service, and Laravel configuration.
 
-## Phase 20 — Duplicate-event protection
+## Исторический этап 20 — Duplicate-event protection
 
 Learn Cache, TTL, atomic operations, and race conditions.
 
 Use Redis if it fits the proven requirement.
 
-## Phase 21 — Camera event journal
+## Исторический этап 21 — Camera event journal
 
 Design persistence only after we know which event-processing information is useful.
 
@@ -181,25 +185,25 @@ Learn statuses, logs vs operational history, and indexes.
 
 Current exit: the server-side journal records pending, skipped, completed, and failed outcomes with safe metadata and aggregate delivery progress.
 
-## Phase 22 — Dashboard and event UI
+## Исторический этап 22 — Dashboard and event UI
 
 Learn Livewire filtering/pagination and Flux tables/badges/modals.
 
 Current exit: the protected event page has a newest-first paginated table, translated lifecycle filters/badges, delivery progress, contextual empty states, and safe read-only details. The protected Livewire Dashboard shows current Camera, active-Camera, Client, and lifecycle-status counts plus the five newest events and a journal link. Focused tests cover both surfaces.
 
-## Phase 23 — Email only if needed
+## Исторический этап 23 — Email only if needed
 
 If password reset, verification, or email notifications are actually used, introduce Mailpit for local development.
 
 Do not add it merely because Laravel supports mail.
 
-## Phase 24 — Hardening
+## Исторический этап 24 — Hardening
 
 Authorization, secrets, encrypted fields, rate limiting where justified, queue recovery, indexes, logs, backups.
 
 Current state: complete for the current application. Public registration is disabled, every provisioned authenticated User is intentionally an administrator, and email verification is not misrepresented as authorization. Unsupported two-factor Starter Kit remnants have been removed because the feature and its database columns are absent. The Dahua route applies independent per-presented-username and source-IP abuse budgets before controller authentication. Concrete event-status, event-FK, and reverse Client-pivot queries are indexed; low-selectivity or currently tiny lookup paths remain unindexed until measurements justify them. Larastan passes with no ignored findings. The Dashboard reads configured database queue tables to show queued and failed totals without exposing payloads, exceptions, or retry actions. Tests verify that the accepted webhook log uses an exact safe context, queued jobs serialize no credentials, and application-owned CameraEvent history stores no exception messages. `docs/OPERATIONS.md` defines protected investigation, 30-day retention, individual cleanup, and the current no-retry rule.
 
-## Phase 25 — Deployment preparation
+## Исторический этап 25 — Deployment preparation
 
 Production environment, queue worker lifecycle, HTTPS/reverse proxy basics, persistence, backups, and migrations.
 
@@ -207,7 +211,7 @@ Current state: the repository contains a separate production Compose topology ra
 
 Remaining exit work is site-specific: perform the real MiniPC installation, record fixed server/NVR addresses and administrator scope, persist tested Docker firewall rules, choose and automate an off-device backup with a restore rehearsal, decide UPS behavior, and add operational monitoring.
 
-## Phase 26 — Configurable MAX bot and event messages
+## Исторический этап 26 — Configurable MAX bot and event messages
 
 Support the confirmed product model without introducing multi-tenancy:
 
@@ -223,13 +227,13 @@ Support the confirmed product model without introducing multi-tenancy:
 
 Current state: implemented and covered. A controlled real MAX/NVR smoke observation remains appropriate after migrations and administrator configuration; it is not an automated test because it produces a real recipient notification.
 
-## Phase 27 — Notification latency observation and tuning
+## Исторический этап 27 — Notification latency observation and tuning
 
 Measure the existing flow before changing infrastructure, remove avoidable application delay, and retain the simplest queue backend that meets current load.
 
 Current state: recent completed `camera_events` showed three-to-five-second Laravel acceptance-to-completion intervals with an empty queue. The worker's former `--sleep=3` polling interval could account for up to three seconds before processing began, while an earlier direct Dahua-to-MAX observation measured 2,569 ms of external work. Development and production now use configurable `QUEUE_SLEEP=1`; this improves single-event pickup latency without Redis or extra workers. Notification time includes seconds and remains explicitly the server's webhook acceptance time because the tested Dahua callback carries no device event timestamp. The next useful observation is a controlled real event after recreating the worker, comparing the NVR detection time, event-history creation time, and MAX arrival time.
 
-## Phase 28 — Early event snapshot capture
+## Исторический этап 28 — Early event snapshot capture
 
 Capture the visual evidence before queue waiting and MAX network calls can move the frame away from the actual event.
 

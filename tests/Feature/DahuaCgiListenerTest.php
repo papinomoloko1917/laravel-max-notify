@@ -91,6 +91,9 @@ function cgiTestIngest(CameraEventSource $source, array $message): IngestionResu
         images: $images, cgiConfiguration: SourceRoute::signature($source));
 }
 
+// Run the full-size CGI fixtures in a fresh Pest process under the production JPEG budget.
+pest()->group('cgi-archive');
+
 beforeEach(function () {
     Storage::fake('local');
     Http::preventStrayRequests();
@@ -272,7 +275,7 @@ test('compatibility snapshot archives a private original, blocks rollback and pr
 });
 
 test('both Phase 5.6 migrations can roll back to the 23-migration schema and reapply', function () {
-    $this->artisan('migrate:rollback', ['--step' => 2, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 3, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(23);
     $camera = Camera::factory()->for(DahuaDevice::factory())->create([
         'channel' => 7, 'webhook_password' => 'fixture-only',
@@ -290,14 +293,14 @@ test('both Phase 5.6 migrations can roll back to the 23-migration schema and rea
     $credentials = $camera->getRawOriginal('webhook_password');
     $key = config('app.key');
     $this->artisan('migrate', ['--force' => true])->assertSuccessful();
-    expect(DB::table('migrations')->count())->toBe(25)
+    expect(DB::table('migrations')->count())->toBe(26)
         ->and($camera->eventSources()->sole()->mode)->toBe('active')
         ->and(config('app.key'))->toBe($key)
         ->and($camera->fresh()->getRawOriginal('webhook_password'))->toBe($credentials)
         ->and(DB::table('jobs')->sole()->payload)->toBe($queued)
         ->and($image->fresh()->validation_status)->toBe('valid')
         ->and($store->read($image->fresh()))->toBe($jpeg);
-    $this->artisan('migrate:rollback', ['--step' => 2, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 3, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(23)
         ->and($store->read($image->fresh()))->toBe($jpeg)
         ->and(DB::table('jobs')->sole()->payload)->toBe($queued);

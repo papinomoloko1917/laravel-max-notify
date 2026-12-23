@@ -15,3 +15,5 @@ Schedule::command('camera-events:prune')
 Schedule::command('camera-events:reconcile')
     ->everyMinute()
     ->withoutOverlapping(5);
+
+Schedule::command('max:recover-deliveries')->everyMinute()->withoutOverlapping(5);

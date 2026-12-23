@@ -85,3 +85,33 @@ test('pinned real cURL verifies both the issuer and the original hostname', func
     'wrong hostname' => ['other.test', true, false],
     'untrusted issuer' => ['listener.test', false, false],
 ]);
+
+test('pinned curl distinguishes a timeout before TLS from one after reading a POST', function (bool $before) {
+    $peer = new Process([PHP_BINARY, '-r', <<<'PEER'
+        $socket=stream_socket_server('tcp://127.0.0.1:0');
+        echo stream_socket_get_name($socket,false)."\n";
+        $client=stream_socket_accept($socket,5);
+        if($argv[1]==='post'){
+            while(($line=fgets($client))!==false && trim($line)!==''){}
+            if(fread($client,2)==='{}') echo "received\n";
+        }
+        sleep(3);
+        PEER, $before ? 'tls' : 'post']);
+    try {
+        $peer->start();
+        $address = '';
+        expect($peer->waitUntil(function ($type, $chunk) use (&$address) {
+            $address .= $chunk;
+
+            return str_contains($address, "\n");
+        }))->toBeTrue();
+        $origin = ($before ? 'https' : 'http') . '://listener.test:' . parse_url('http://' . trim($address), PHP_URL_PORT);
+        $send = fn () => PinnedHttp::request($origin, fn () => '127.0.0.1')->timeout(1)->withBody('{}', 'application/json')->post($origin . '/messages');
+        expect($send)->toThrow(ConnectionException::class, $before ? 'outbound_before_send' : 'outbound_connection_failed');
+        if (! $before) {
+            expect($peer->getOutput())->toContain('received');
+        }
+    } finally {
+        $peer->stop();
+    }
+})->with([true, false]);

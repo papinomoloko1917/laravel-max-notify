@@ -2,7 +2,10 @@
 
 namespace App\Services;
 
+use App\Services\MaxDelivery\MaxApiException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use SensitiveParameter;
 use UnexpectedValueException;
 
@@ -23,7 +26,7 @@ class MaxClient
         $response = $this->request($baseUrl, $token)
             ->get($baseUrl . '/me');
 
-        PinnedHttp::requireSuccess($response);
+        self::requireSuccess($response);
 
         $userId = $response->json('user_id');
         $name = $response->json('first_name') ?? $response->json('name');
@@ -59,7 +62,7 @@ class MaxClient
                 $baseUrl . '/uploads',
             );
 
-        PinnedHttp::requireSuccess($response);
+        self::requireSuccess($response);
 
         $url = $response->json('url');
 
@@ -85,7 +88,7 @@ class MaxClient
             )
             ->post($uploadUrl);
 
-        PinnedHttp::requireSuccess($response);
+        self::requireSuccess($response);
 
         $mediaToken = $response->json('photos.0.token');
 
@@ -98,7 +101,7 @@ class MaxClient
 
     public function sendImageMessage(
         int $chatId,
-        string $mediaToken,
+        #[SensitiveParameter] string $mediaToken,
         string $text,
     ): string {
         $baseUrl = MaxNetworkPolicy::botOrigin();
@@ -120,7 +123,7 @@ class MaxClient
                 ],
             ]);
 
-        PinnedHttp::requireSuccess($response);
+        self::requireSuccess($response);
 
         $messageId = $response->json('message.body.mid');
 
@@ -131,10 +134,32 @@ class MaxClient
         return $messageId;
     }
 
+    private static function requireSuccess(Response $response): void
+    {
+        if ($response->failed()) {
+            throw new MaxApiException($response);
+        }
+        PinnedHttp::requireSuccess($response);
+    }
+
+    public function botKey(): string
+    {
+        return hash_hmac('sha256', $this->botToken->get(), (string) config('app.key'));
+    }
+
     private function request(string $origin, #[SensitiveParameter] string $token): PendingRequest
     {
         if (preg_match('/\A[\x21-\x7e]{1,4096}\z/D', $token) !== 1) {
             throw new UnexpectedValueException('max_token_format');
+        }
+
+        if ($origin === MaxNetworkPolicy::BOT_ORIGIN) {
+            // Reserve capacity for other callers of the Bot API (30 rps).
+            $key = 'max:requests:' . (now()->getTimestamp() % 10);
+            Cache::add($key, 0, 3);
+            if (Cache::increment($key) > 25) {
+                throw new UnexpectedValueException('max_local_rate_limit');
+            }
         }
 
         return PinnedHttp::request($origin, fn (): string => MaxNetworkPolicy::address($origin))

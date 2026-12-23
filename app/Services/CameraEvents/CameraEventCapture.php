@@ -16,6 +16,7 @@ use App\Services\CameraEvents\Images\VerifiedDahuaJpeg;
 use App\Services\CameraEventSnapshotStore;
 use App\Services\DahuaClient;
 use App\Services\DahuaOrigin;
+use App\Services\MaxDelivery\DeliveryLedger;
 use Carbon\CarbonImmutable;
 use Illuminate\Queue\DatabaseQueue;
 use Illuminate\Support\Facades\DB;
@@ -116,6 +117,7 @@ final readonly class CameraEventCapture
                     if ($metadata !== $observation->metadata) {
                         $observation->update(['metadata' => $metadata]);
                     }
+                    DeliveryLedger::snapshot($current);
                     $current->update(['ingestion_status' => 'queued', 'ingestion_expires_at' => null]);
 
                     $queue = Queue::connection('database');

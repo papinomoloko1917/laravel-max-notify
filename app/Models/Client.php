@@ -15,12 +15,14 @@ class Client extends Model
     protected $fillable = [
         'name',
         'max_chat_id',
+        'is_active',
     ];
 
     protected function casts(): array
     {
         return [
             'max_chat_id' => 'integer',
+            'is_active' => 'boolean',
         ];
     }
 

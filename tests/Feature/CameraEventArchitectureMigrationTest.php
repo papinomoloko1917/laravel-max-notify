@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 test('phase 2 data survives the upgrade and rollback without fabricated observations', function () {
-    $this->artisan('migrate:rollback', ['--step' => 6, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 7, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(19);
 
     $device = DahuaDevice::factory()->create(['snapshot_password' => 'test-device-secret']);

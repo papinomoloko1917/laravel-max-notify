@@ -7,7 +7,7 @@ This runbook covers the current PostgreSQL-backed queue. It is intended for trus
 - The Dashboard shows only the number of rows in `jobs` and `failed_jobs`.
 - Queue payloads and exception text are restricted operational data. Do not expose them through the web UI, paste them into public chats, or attach them to public issues.
 - Retain failed-job diagnostics for 30 days (`720` hours). This is long enough for the current low-volume installation to investigate delayed reports without keeping exception details indefinitely.
-- Failed-job retention remains a reviewed manual maintenance action; production Scheduler currently automates only CameraEvent retention.
+- Failed-job retention remains a reviewed manual maintenance action; the scheduler also handles capture and delivery recovery.
 
 ## Investigating a failure
 
@@ -23,7 +23,7 @@ This runbook covers the current PostgreSQL-backed queue. It is intended for trus
 5. Use `camera_events.failure_type`, recipient totals, application logs, and the protected failed-job exception to identify the cause. Never copy credentials, authorization headers, tokens, full payloads, or full exception traces into tickets or chat.
 6. Correct the underlying configuration, network, NVR, MAX API, or application problem before closing the incident.
 
-## Why retry is prohibited
+## Why whole-job retry is prohibited
 
 Do not run either of these commands for `ProcessCameraEvent`:
 
@@ -32,9 +32,9 @@ Do not run either of these commands for `ProcessCameraEvent`:
 ./vendor/bin/sail artisan queue:retry all
 ```
 
-The job sends messages sequentially to multiple Clients. If delivery fails after one or more successful sends, retrying the whole job starts again from the first Client and can duplicate notifications. `$tries = 1` is an intentional safety boundary, not a temporary worker setting.
+В Phase 6 у задания остаётся одна попытка. Безопасные повторы назначаются по строкам получателей через database queue. Сбой отправки может быть отражён только в журнале события. Запись в failed_jobs после остановки процесса может сохраниться даже при успешном восстановлении.
 
-Retry can be introduced only after delivery is tracked per recipient and each send has an idempotency guarantee or an equivalent safe resume point.
+После восстановления PostgreSQL проверьте worker, scheduler и `php artisan max:recover-deliveries --dry-run`. Scheduler запускает восстановление каждую минуту. Для unknown сначала проверьте фактический диалог. Порядок ручного подтверждения, повторов и сверки архива описан в [инструкции MAX](MAX_DELIVERY_RELIABILITY.md).
 
 ## Resolving and removing records
 
@@ -111,7 +111,7 @@ The scheduler runs reconciliation every minute. A capture lease lasts at least 6
 
 При ошибке захвата проверьте `php artisan dahua:network-audit --json`. Команда читает настройки и записи устройств и старых снимков, возвращает ненулевой код при несовместимых записях и указывает их ID. `dns_pending` считает имена, для которых проверен только синтаксис. Запустите с `--resolve` в той же сети, где работает приложение, для проверки DNS. HTTP-запросы к Dahua и MAX при этом отсутствуют. Пустая политика блокирует новые CGI-соединения и может привести к `503` на действующем webhook.
 
-Для MAX проверьте Bot API origin в аудите и состояние токена через административную страницу после согласования рабочего запроса. Ответ `attachment.not.ready` возникает при обработке только что загруженного вложения на стороне MAX. Политика одной попытки сохраняется. Обработка отдельной доставки относится к Phase 6. [Исходящие подключения](NETWORK_SECURITY.md), [MAX uploads](https://dev.max.ru/docs-api/methods/POST/uploads)
+Для MAX проверьте Bot API origin в аудите и состояние токена через административную страницу после согласования рабочего запроса. Ответ `attachment.not.ready` возникает при обработке только что загруженного вложения на стороне MAX. Повтор этой доставки планируется с интервалом от 30 секунд. [Исходящие подключения](NETWORK_SECURITY.md), [MAX uploads](https://dev.max.ru/docs-api/methods/POST/uploads)
 
 ## CLI-процесс Dahua
 

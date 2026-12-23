@@ -19,7 +19,6 @@ use App\Services\MaxNotificationMessage;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
-use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -224,18 +223,15 @@ test('the worker sends one composite upload even with multiple recipients and pr
     $job = unserialize($payload['data']['command'], ['allowed_classes' => [ProcessCameraEvent::class]]);
     expect($job->tries)->toBe(1);
     $handle = fn () => $job->handle(app(CameraEventSnapshotStore::class), app(MaxClient::class), new MaxNotificationMessage);
+    $handle();
     if ($failSecond) {
-        try {
-            $handle();
-            $this->fail('A failed send must interrupt delivery.');
-        } catch (RequestException $exception) {
-            expect($exception->response->status())->toBe(500)
-                ->and($exception->getMessage())->not->toContain('secret-in-error-response', 'synthetic-token');
-        }
+        $delivery = $event->deliveries()->where('chat_id', 43)->sole();
+        expect($delivery->status)->toBe('unknown')
+            ->and($delivery->error_code)->toBe('http_500')
+            ->and($delivery->toJson())->not->toContain('secret-in-error-response', 'synthetic-token');
         $job->failed(new RuntimeException('simulated error'));
-    } else {
-        $handle();
     }
+    $handle();
 
     expect($uploads)->toBe(1)->and($sent)->toBe(2)
         ->and($event->fresh()->recipients_sent)->toBe($failSecond ? 1 : 2);
@@ -320,8 +316,8 @@ test('a new event never falls back to a legacy file after losing its archive', f
     $legacy->put($event->id, syntheticEventJpeg(80, 60));
 
     $job = new ProcessCameraEvent($source->camera_id, 13, $event->id);
-    expect(fn () => $job->handle($legacy, app(MaxClient::class), new MaxNotificationMessage))
-        ->toThrow(RuntimeException::class, 'event_image_unavailable');
+    $job->handle($legacy, app(MaxClient::class), new MaxNotificationMessage);
+    expect($event->deliveries()->sole()->error_code)->toBe('image_unavailable');
     Storage::disk('local')->assertExists($legacy->path($event->id));
     Http::assertNothingSent();
 });

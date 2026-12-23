@@ -26,7 +26,11 @@ final readonly class CameraEventImageRetention
 
                 $deleteHistory = $history || $event->image_cleanup === 'history';
                 // Commit intent before touching files so even a manual deletion is recoverable.
-                $event->update(['image_cleanup' => $deleteHistory ? 'history' : 'images']);
+                if (CameraEvent::query()->prunable()->whereKey($eventId)->update([
+                    'image_cleanup' => $deleteHistory ? 'history' : 'images',
+                ]) !== 1) {
+                    return false;
+                }
                 if (! $this->archive->deleteEvent($eventId) || ! $this->snapshots->delete($eventId)) {
                     Log::warning('Camera event image cleanup incomplete', ['camera_event_id' => $eventId]);
 

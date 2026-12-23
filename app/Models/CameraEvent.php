@@ -20,6 +20,14 @@ class CameraEvent extends Model
     /** @var list<string> */
     public const TERMINAL_STATUSES = ['skipped', 'completed', 'failed'];
 
+    protected $hidden = ['max_media_token', 'media_bot_key', 'delivery_owner'];
+
+    /** @return HasMany<MaxDelivery, $this> */
+    public function deliveries(): HasMany
+    {
+        return $this->hasMany(MaxDelivery::class);
+    }
+
     protected $fillable = [
         'camera_id',
         'camera_name',
@@ -40,6 +48,7 @@ class CameraEvent extends Model
     {
         return [
             'channel' => 'integer',
+            'max_media_token' => 'encrypted',
             'recipients_total' => 'integer',
             'recipients_sent' => 'integer',
             'processed_at' => 'datetime',

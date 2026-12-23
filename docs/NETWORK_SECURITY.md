@@ -26,7 +26,7 @@
 - Origin Bot API — `https://platform-api2.max.ru` на TCP 443. `MAX_BASE_URL` сохраняет прежний способ настройки и проверяется по этому точному origin.
 - Единственный разрешённый image upload — `https://iu.oneme.ru/uploadImage` на TCP 443. Проверка выполняется и на ответе `/uploads`, и непосредственно перед POST. Полный URL передаётся с исходным query, включая порядок, повторяющиеся ключи и percent-encoding. Другие типы медиа требуют отдельного подтверждения контракта.
 - `Authorization` передаётся Bot API и документированному сервису загрузки JPEG. Все адреса полученного A/AAAA-набора должны быть публичными. При двух семействах предпочтение отдаётся IPv4 для стандартной сети Compose.
-- MAX документирует `attachment.not.ready`: сервер ещё обрабатывает вложение после upload. Обработка этого состояния относится к Phase 6 и должна учитывать уже выполненную доставку. У задания остаётся одна попытка. [MAX API uploads](https://dev.max.ru/docs-api/methods/POST/uploads), [отправка изображений](https://dev.max.ru/docs-api/use-cases/sending-messages/media)
+- MAX документирует `attachment.not.ready`: сервер ещё обрабатывает вложение после upload. В [Phase 6](MAX_DELIVERY_RELIABILITY.md) повтор планируется отдельно для ещё не принятого сообщения. У задания остаётся одна попытка. [MAX API uploads](https://dev.max.ru/docs-api/methods/POST/uploads), [отправка изображений](https://dev.max.ru/docs-api/use-cases/sending-messages/media)
 
 ## Сертификат MAX Bot API
 

@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 
 test('phase 3 history, credentials, observations and a queued job survive upgrade, rollback and reapplication', function () {
-    $this->artisan('migrate:rollback', ['--step' => 3, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 4, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(22);
     $camera = Camera::factory()->for(DahuaDevice::factory())->create([
         'channel' => 13, 'webhook_username' => 'rollback-check', 'webhook_password' => 'test-only-secret',
