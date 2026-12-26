@@ -1,6 +1,6 @@
 # max-notify — Learning & Development Roadmap
 
-Phase 6.2 — [живая приёмка доставки B](DAHUA_HARDWARE_ACCEPTANCE.md). Выполнена предварительная проверка стенда. До согласования реальной отправки этап остаётся открытым.
+Phase 6.2 — [живая приёмка доставки B](DAHUA_HARDWARE_ACCEPTANCE.md). Завершена 26 декабря 2026 года. Одна композиция подтверждена владельцем. Контрольная точка D остаётся открытой до проверки A на канале 13.
 
 This roadmap is incremental. It describes direction, not a checklist that must be implemented immediately.
 
@@ -21,7 +21,7 @@ understand the problem
 
 Действующая нумерация определена в [плане модернизации](REWRITE_PLAN.md). Phase 5 отвечает за Dahua, Phase 6 за [надёжную доставку MAX](MAX_DELIVERY_RELIABILITY.md), Phase 7 за мониторинг и Phase 8 за production. В Phase 6 реализованы реестр получателей, ограниченные повторы, восстановление и ручная сверка. Профиль B принят. Для контрольной точки D нужен живой проход A на канале 13.
 
-[Phase 6.1](MAX_DELIVERY_AUDIT.md) проверена на fake MAX. Следующий шаг — согласованный одиночный тест доставки Phase 6 через B.
+[Phase 6.1](MAX_DELIVERY_AUDIT.md) проверена на fake MAX. Живая проверка B зафиксирована в Phase 6.2.
 
 ## История первоначальной разработки
 
