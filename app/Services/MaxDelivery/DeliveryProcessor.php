@@ -40,6 +40,7 @@ final readonly class DeliveryProcessor
 
             if ($media === null) {
                 try {
+                    $client = $client->forDelivery($event->delivery_bot);
                     $jpeg = $this->images->prepare($event);
                     $key = $client->botKey();
                     $cached = $event->media_expires_at > now()->getTimestamp() && $event->media_bot_key === $key;
@@ -48,6 +49,11 @@ final readonly class DeliveryProcessor
                 } catch (QueryException $error) {
                     throw $error;
                 } catch (Throwable $error) {
+                    if ($error->getMessage() === 'max_local_rate_limit') {
+                        $this->defer($id, $owner, $row);
+
+                        return;
+                    }
                     $this->preparationFailed($id, $owner, DeliveryFailure::classify($error, false), $expires);
 
                     return;
@@ -69,6 +75,11 @@ final readonly class DeliveryProcessor
             try {
                 $mid = $client->sendImageMessage($row->chat_id, $media, $text);
             } catch (Throwable $error) {
+                if ($error->getMessage() === 'max_local_rate_limit') {
+                    $this->defer($id, $owner, $row);
+
+                    return;
+                }
                 $failure = DeliveryFailure::classify($error, true);
                 DB::transaction(function () use ($id, $owner, $row, $failure, $expires) {
                     $this->ledger->owned($id, $owner);
@@ -85,6 +96,15 @@ final readonly class DeliveryProcessor
             });
         }
         DB::transaction(fn () => DeliveryLedger::finish($this->ledger->owned($id, $owner)));
+    }
+
+    private function defer(int $id, string $owner, MaxDelivery $row): void
+    {
+        DB::transaction(function () use ($id, $owner, $row) {
+            $event = $this->ledger->owned($id, $owner);
+            $row->update(['status' => 'retry', 'error_code' => 'max_local_rate_limit', 'next_attempt_at' => now()->getTimestamp() + 2, 'attempts' => $row->attempts - 1, 'cycle_attempts' => $row->cycle_attempts - 1]);
+            DeliveryLedger::finish($event, 2);
+        });
     }
 
     private function transition(CameraEvent $event, string $owner, MaxDelivery $row, string $stage, int $expires): bool

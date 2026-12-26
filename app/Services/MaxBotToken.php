@@ -7,25 +7,43 @@ use UnexpectedValueException;
 
 class MaxBotToken
 {
-    private ?string $resolvedToken = null;
-
-    public function get(): string
+    /** @return array{string,string} */
+    private function current(): array
     {
-        if ($this->resolvedToken !== null) {
-            return $this->resolvedToken;
+        $setting = MaxBotSetting::find(MaxBotSetting::CURRENT_ID);
+        $stored = $setting?->token;
+        if (is_string($stored) && $stored !== '') {
+            return ['bot:' . $setting->bot_user_id, $stored];
+        }
+        $token = (string) config('services.max.token');
+
+        return [$token === '' ? 'missing' : 'env:' . hash_hmac('sha256', $token, (string) config('app.key')), $token];
+    }
+
+    public function identity(): string
+    {
+        // Capture needs the verified account ID, never the decrypted database token.
+        $id = MaxBotSetting::whereKey(MaxBotSetting::CURRENT_ID)->value('bot_user_id');
+        if ($id !== null) {
+            return 'bot:' . $id;
         }
 
-        $storedToken = MaxBotSetting::find(MaxBotSetting::CURRENT_ID)?->token;
-        $fallbackToken = config('services.max.token');
+        return $this->current()[0];
+    }
 
-        $token = is_string($storedToken) && $storedToken !== ''
-            ? $storedToken
-            : $fallbackToken;
-
-        if (! is_string($token) || $token === '') {
+    public function get(?string $identity = null, ?string $key = null): string
+    {
+        [$current,$token] = $this->current();
+        if ($identity !== null && $identity !== $current) {
+            throw new UnexpectedValueException('bot_changed');
+        }
+        if ($token === '') {
             throw new UnexpectedValueException('MAX bot token is not configured');
         }
+        if ($key !== null && ! hash_equals($key, hash_hmac('sha256', $token, (string) config('app.key')))) {
+            throw new UnexpectedValueException('token_rotated');
+        }
 
-        return $this->resolvedToken = $token;
+        return $token;
     }
 }

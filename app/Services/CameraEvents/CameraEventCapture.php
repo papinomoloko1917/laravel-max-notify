@@ -126,10 +126,13 @@ final readonly class CameraEventCapture
                         throw new RuntimeException('Camera events require a database queue on the journal connection.');
                     }
 
-                    $queue->push((new ProcessCameraEvent($camera->id, $event->channel, $event->id))
+                    $jobId = $queue->push((new ProcessCameraEvent($camera->id, $event->channel, $event->id))
                         ->onConnection('database')
                         ->onQueue('default')
                         ->beforeCommit());
+                    if (is_numeric($jobId)) {
+                        $current->forceFill(['delivery_job_id' => (int) $jobId])->save();
+                    }
 
                     return true;
                 });

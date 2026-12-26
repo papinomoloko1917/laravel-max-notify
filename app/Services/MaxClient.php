@@ -11,6 +11,19 @@ use UnexpectedValueException;
 
 class MaxClient
 {
+    private ?string $identity = null;
+
+    private ?string $key = null;
+
+    public function forDelivery(?string $identity): self
+    {
+        $client = clone $this;
+        $client->identity = $identity ?? 'unbound';
+        $client->key = $client->botKey();
+
+        return $client;
+    }
+
     public function __construct(private readonly MaxBotToken $botToken)
     {
         //
@@ -52,7 +65,7 @@ class MaxClient
     {
         $baseUrl = MaxNetworkPolicy::botOrigin();
 
-        $token = $this->botToken->get();
+        $token = $this->botToken->get($this->identity, $this->key);
 
         $response = $this->request($baseUrl, $token)
             ->withQueryParameters([
@@ -78,7 +91,7 @@ class MaxClient
     public function uploadImage(#[SensitiveParameter] string $uploadUrl, string $imageContents): string
     {
         $origin = MaxNetworkPolicy::imageOrigin($uploadUrl);
-        $token = $this->botToken->get();
+        $token = $this->botToken->get($this->identity, $this->key);
 
         $response = $this->request($origin, $token)
             ->attach(
@@ -106,7 +119,7 @@ class MaxClient
     ): string {
         $baseUrl = MaxNetworkPolicy::botOrigin();
 
-        $token = $this->botToken->get();
+        $token = $this->botToken->get($this->identity, $this->key);
 
         $response = $this->request($baseUrl, $token)
             ->asJson()
@@ -144,7 +157,7 @@ class MaxClient
 
     public function botKey(): string
     {
-        return hash_hmac('sha256', $this->botToken->get(), (string) config('app.key'));
+        return hash_hmac('sha256', $this->botToken->get($this->identity, $this->key), (string) config('app.key'));
     }
 
     private function request(string $origin, #[SensitiveParameter] string $token): PendingRequest
@@ -155,9 +168,16 @@ class MaxClient
 
         if ($origin === MaxNetworkPolicy::BOT_ORIGIN) {
             // Reserve capacity for other callers of the Bot API (30 rps).
-            $key = 'max:requests:' . (now()->getTimestamp() % 10);
-            Cache::add($key, 0, 3);
-            if (Cache::increment($key) > 25) {
+            $allowed = Cache::lock('max:window:lock', 3)->get(function () {
+                $time = microtime(true);
+                $recent = array_filter(Cache::get('max:window', []), fn ($at) => $at > $time - 1.05);
+                if (count($recent) >= 25) {
+                    return false;
+                }
+
+                return Cache::put('max:window', [...array_values($recent), $time], 3);
+            });
+            if (! $allowed) {
                 throw new UnexpectedValueException('max_local_rate_limit');
             }
         }

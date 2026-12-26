@@ -95,6 +95,7 @@ function cgiTestIngest(CameraEventSource $source, array $message): IngestionResu
 pest()->group('cgi-archive');
 
 beforeEach(function () {
+    config(['services.max.base_url' => 'https://platform-api2.max.ru', 'services.max.token' => 'synthetic-token']);
     Storage::fake('local');
     Http::preventStrayRequests();
     config(['services.dahua.allowed_networks' => '10.77.0.0/24', 'services.dahua.allowed_ports' => '80,443']);
@@ -127,7 +128,6 @@ test('each verified CGI layout reaches a database job and exactly one MAX JPEG',
         $this->actingAs(User::factory()->create())->get(route('events.images.show', [$event, $original]))->assertNotFound();
     }
 
-    config(['services.max.base_url' => 'https://platform-api2.max.ru', 'services.max.token' => 'synthetic-token']);
     Http::fake([
         'https://platform-api2.max.ru/uploads*' => Http::response(['url' => 'https://iu.oneme.ru/uploadImage']),
         'https://iu.oneme.ru/uploadImage' => function (Request $request) use ($event) {
@@ -275,7 +275,7 @@ test('compatibility snapshot archives a private original, blocks rollback and pr
 });
 
 test('both Phase 5.6 migrations can roll back to the 23-migration schema and reapply', function () {
-    $this->artisan('migrate:rollback', ['--step' => 3, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 4, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(23);
     $camera = Camera::factory()->for(DahuaDevice::factory())->create([
         'channel' => 7, 'webhook_password' => 'fixture-only',
@@ -293,14 +293,14 @@ test('both Phase 5.6 migrations can roll back to the 23-migration schema and rea
     $credentials = $camera->getRawOriginal('webhook_password');
     $key = config('app.key');
     $this->artisan('migrate', ['--force' => true])->assertSuccessful();
-    expect(DB::table('migrations')->count())->toBe(26)
+    expect(DB::table('migrations')->count())->toBe(27)
         ->and($camera->eventSources()->sole()->mode)->toBe('active')
         ->and(config('app.key'))->toBe($key)
         ->and($camera->fresh()->getRawOriginal('webhook_password'))->toBe($credentials)
         ->and(DB::table('jobs')->sole()->payload)->toBe($queued)
         ->and($image->fresh()->validation_status)->toBe('valid')
         ->and($store->read($image->fresh()))->toBe($jpeg);
-    $this->artisan('migrate:rollback', ['--step' => 3, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 4, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(23)
         ->and($store->read($image->fresh()))->toBe($jpeg)
         ->and(DB::table('jobs')->sole()->payload)->toBe($queued);

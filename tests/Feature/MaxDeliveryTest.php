@@ -4,11 +4,13 @@ use App\Jobs\ProcessCameraEvent;
 use App\Models\Camera;
 use App\Models\CameraEvent;
 use App\Models\Client;
+use App\Models\MaxBotSetting;
 use App\Models\MaxDelivery;
 use App\Models\User;
 use App\Services\CameraEvents\CameraEventIngestion;
 use App\Services\CameraEvents\Images\CameraEventImages;
 use App\Services\CameraEvents\IngestionResult;
+use App\Services\MaxBotToken;
 use App\Services\MaxDelivery\DeliveryLedger;
 use App\Services\MaxDelivery\DeliveryReview;
 use Carbon\CarbonImmutable;
@@ -211,7 +213,7 @@ test('journal requires distinct operator decisions and rejects stale or successf
     deliveryRun();
     [$a,$b,$c] = $event->deliveries()->orderBy('id')->get()->all();
     $component = Livewire::actingAs($user)->test('pages::events.index')->call('showDetails', $event->id)
-        ->assertSee('Результат неизвестен')->assertSee('http_403')->assertSee('Сообщение найдено')->assertSeeHtml('wire:confirm')
+        ->assertSeeHtml('data-mobile-delivery')->assertSee('MAX 0/3')->assertSee('Результат неизвестен')->assertSee('http_403')->assertSee('Сообщение найдено')->assertSeeHtml('wire:confirm')
         ->assertDontSee('test-private')->call('reviewDelivery', $a->id, 1, 'confirmed_sent');
     $this->assertDatabaseCount('jobs', 0);
     $review = app(DeliveryReview::class);
@@ -274,4 +276,126 @@ test('a recipient removed during upload is not sent a message', function () {
     deliveryRun();
     expect($event->deliveries()->sole()->status)->toBe('cancelled');
     Http::assertSentCount(2);
+});
+
+function fixtureBot(): MaxBotSetting
+{
+    return MaxBotSetting::create(['id' => 1, 'bot_user_id' => 321, 'bot_name' => 'Demo', 'token' => 'first']);
+}
+
+test('token rotation invalidates media but preserves the verified bot identity across jobs', function () {
+    $bot = fixtureBot();
+    $token = app(MaxBotToken::class);
+    expect($token->get())->toBe('first');
+    $event = deliveryFixture();
+    $count = 0;
+    deliveryFake(function (Request $req) use (&$count) {
+        if (++$count === 1) {
+            return Http::response([], 429);
+        }
+
+        return Http::response(['message' => ['body' => ['mid' => 'ok']]]);
+    });
+    deliveryRun();
+    $bot->update(['token' => 'second']);
+    expect($token->get())->toBe('second');
+    $this->travel(15)->seconds();
+    deliveryRun();
+    Http::assertSentCount(6);
+    Http::assertSent(fn (Request $r) => $r->hasHeader('Authorization', 'second') && str_contains($r->url(), '/messages'));
+    expect($event->fresh()->status)->toBe('completed');
+});
+
+test('a different bot cannot inherit queued or in-flight deliveries', function (string $phase) {
+    $bot = fixtureBot();
+    $event = deliveryFixture(2);
+    $replace = fn () => $bot->update(['token' => 'new-secret', 'bot_user_id' => 999]);
+    if ($phase === 'queued') {
+        $replace();
+    }
+    deliveryFake(function () use ($phase, $replace) {
+        if ($phase === 'sending') {
+            $replace();
+        }
+
+        return Http::response(['message' => ['body' => ['mid' => 'ok']]]);
+    }, function () use ($phase, $replace) {
+        if ($phase === 'upload') {
+            $replace();
+        }
+
+        return Http::response(['url' => 'https://iu.oneme.ru/uploadImage']);
+    });
+    deliveryRun();
+    Http::assertNotSent(fn (Request $r) => $r->hasHeader('Authorization', 'new-secret'));
+    $sent = $phase === 'sending' ? 1 : 0;
+    expect($event->deliveries()->where('status', 'cancelled')->where('error_code', 'bot_changed')->count())->toBe(2 - $sent)
+        ->and($event->fresh()->recipients_sent)->toBe($sent);
+    Http::assertSentCount(match ($phase) {
+        'queued' => 0,'upload' => 1,default => 3
+    });
+})->with(['queued', 'upload', 'sending']);
+
+test('restoring the recipient after an opt out or address change never revives old work', function (bool $disable) {
+    $event = deliveryFixture();
+    $client = Client::sole();
+    $client->update($disable ? ['is_active' => false] : ['max_chat_id' => 777]);
+    $client->update($disable ? ['is_active' => true] : ['max_chat_id' => 100]);
+    deliveryRun();
+    Http::assertNothingSent();
+    expect($event->deliveries()->sole()->status)->toBe('cancelled');
+})->with([true, false]);
+
+test('recovery detects missing jobs without growing a stopped database queue', function () {
+    $event = deliveryFixture();
+    expect($event->delivery_job_id)->toBe(DB::table('jobs')->sole()->id);
+    for ($i = 0; $i < 4; $i++) {
+        $this->travel(121)->seconds();
+        $this->artisan('max:recover-deliveries')->assertSuccessful();
+        $this->assertDatabaseCount('jobs', 1);
+        if ($i === 1) {
+            DB::table('jobs')->delete();
+        }
+    }
+    expect($event->fresh()->delivery_job_id)->not->toBe($event->delivery_job_id);
+});
+
+test('rolling quota defers local pressure without using up recipient attempts', function () {
+    $event = deliveryFixture(30);
+    deliveryFake(fn () => Http::response(['message' => ['body' => ['mid' => 'ok']]]));
+    deliveryRun();
+    deliveryRun();
+    expect($event->fresh()->recipients_sent)->toBe(24)
+        ->and($event->deliveries()->sum('attempts'))->toEqual(24);
+    Http::assertSentCount(26);
+    $this->assertDatabaseCount('jobs', 1);
+});
+
+test('operator cannot move a failed delivery to a replacement bot', function () {
+    $bot = fixtureBot();
+    $event = deliveryFixture();
+    deliveryFake(fn () => Http::response([], 403));
+    deliveryRun();
+    $bot->update(['bot_user_id' => 789, 'token' => 'another']);
+    expect(app(DeliveryReview::class)->decide($event->id, MaxDelivery::sole()->id, 1, 'retry', 1))->toBeFalse();
+    $this->assertDatabaseCount('jobs', 0);
+});
+
+test('same account token rotation between upload URL and file transfer defers the send until fresh media is available', function () {
+    $bot = fixtureBot();
+    $event = deliveryFixture();
+    $uploads = 0;
+    deliveryFake(fn () => Http::response(['message' => ['body' => ['mid' => 'rotated']]]), function () use ($bot, &$uploads) {
+        if (++$uploads === 1) {
+            $bot->update(['token' => 'updated']);
+        }
+
+        return Http::response(['url' => 'https://iu.oneme.ru/uploadImage']);
+    });
+    deliveryRun();
+    expect(MaxDelivery::sole()->error_code)->toBe('token_rotated');
+    $this->travel(20)->seconds();
+    deliveryRun();
+    expect($event->fresh()->status)->toBe('completed')->and($uploads)->toBe(2);
+    Http::assertSentCount(4);
 });

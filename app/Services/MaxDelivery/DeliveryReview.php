@@ -3,6 +3,7 @@
 namespace App\Services\MaxDelivery;
 
 use App\Models\CameraEvent;
+use App\Services\MaxBotToken;
 use Illuminate\Support\Facades\DB;
 
 final class DeliveryReview
@@ -27,6 +28,7 @@ final class DeliveryReview
             $confirmed = $decision === 'confirmed_sent';
             if (! $confirmed && ($event->images_removed_at || $now >= DeliveryLedger::expiresAt($event)
                 || ! $event->images()->where('validation_status', 'valid')->exists()
+                || $event->delivery_bot !== app(MaxBotToken::class)->identity()
                 || ! DeliveryLedger::eligible($event, $row))) {
                 return false;
             }

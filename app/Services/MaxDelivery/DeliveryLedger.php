@@ -6,6 +6,7 @@ use App\Jobs\ProcessCameraEvent;
 use App\Models\CameraEvent;
 use App\Models\MaxDelivery;
 use App\Services\CameraEvents\Images\ImagePolicy;
+use App\Services\MaxBotToken;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -21,16 +22,16 @@ final class DeliveryLedger
     {
         $targets = DB::table('camera_client as cc')->join('clients as c', 'c.id', '=', 'cc.client_id')
             ->where('cc.camera_id', $event->camera_id)->where('c.is_active', true)
-            ->selectRaw('?::bigint as camera_event_id, cc.client_id, cc.id, c.max_chat_id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP', [$event->id]);
-        $count = DB::table('max_deliveries')->insertUsing(['camera_event_id', 'client_id', 'binding_id', 'chat_id', 'created_at', 'updated_at'], $targets);
-        $event->forceFill(['recipients_total' => $count, 'delivery_check_at' => now()->getTimestamp() + self::LEASE])->save();
+            ->selectRaw('?::bigint as camera_event_id, cc.client_id, cc.id, c.max_chat_id, c.delivery_version, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP', [$event->id]);
+        $count = DB::table('max_deliveries')->insertUsing(['camera_event_id', 'client_id', 'binding_id', 'chat_id', 'client_version', 'created_at', 'updated_at'], $targets);
+        $event->forceFill(['delivery_bot' => app(MaxBotToken::class)->identity(), 'recipients_total' => $count, 'delivery_check_at' => now()->getTimestamp() + self::LEASE])->save();
     }
 
     public static function eligible(CameraEvent $event, MaxDelivery $delivery): bool
     {
         return DB::table('camera_client as cc')->join('clients as c', 'c.id', '=', 'cc.client_id')
             ->join('cameras as cam', 'cam.id', '=', 'cc.camera_id')
-            ->where('cc.id', $delivery->binding_id)->where('cc.camera_id', $event->camera_id)
+            ->where('c.delivery_version', $delivery->client_version)->where('cc.id', $delivery->binding_id)->where('cc.camera_id', $event->camera_id)
             ->where('cam.is_active', true)->where('c.is_active', true)
             ->where('c.id', $delivery->client_id)->where('c.max_chat_id', $delivery->chat_id)->exists();
     }
@@ -110,22 +111,25 @@ final class DeliveryLedger
     }
 
     /** Caller holds the event lock. Commit the next wake-up with its database job. */
-    public static function finish(CameraEvent $event): void
+    public static function finish(CameraEvent $event, int $delay = 0): void
     {
         $counts = $event->deliveries()->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status');
         $sent = (int) ($counts['sent'] ?? 0);
         $event->recipients_sent = max(0, $sent);
         $event->delivery_owner = null;
+        $event->delivery_job_id = null;
         if (isset($counts['pending']) || isset($counts['retry'])) {
             $next = isset($counts['pending']) ? now()->getTimestamp() : (int) $event->deliveries()->min('next_attempt_at');
+            $next = max($next, now()->getTimestamp() + $delay);
             $event->status = 'pending';
             $event->processed_at = null;
             $event->failure_type = null;
             $event->delivery_check_at = $next + self::LEASE;
-            $event->save();
-            Queue::connection('database')->later(max(0, $next - now()->getTimestamp()), (new ProcessCameraEvent(
+            $jobId = Queue::connection('database')->later(max(0, $next - now()->getTimestamp()), (new ProcessCameraEvent(
                 (int) $event->camera_id, $event->channel, $event->id
             ))->onConnection('database')->onQueue('default')->beforeCommit());
+            $event->delivery_job_id = is_numeric($jobId) ? (int) $jobId : null;
+            $event->save();
 
             return;
         }
@@ -155,6 +159,12 @@ final class DeliveryLedger
         DB::transaction(function () use ($eventId) {
             $event = CameraEvent::lockForUpdate()->where('status', 'pending')->where('delivery_check_at', '<=', now()->getTimestamp())->find($eventId);
             if (! $event) {
+                return;
+            }
+            if (! $event->delivery_owner && $event->delivery_job_id && DB::table(config('queue.connections.database.table'))->where('id', $event->delivery_job_id)->whereNull('reserved_at')->exists()) {
+                $event->delivery_check_at = now()->getTimestamp() + self::LEASE;
+                $event->save();
+
                 return;
             }
             foreach ($event->deliveries()->whereIn('status', ['preparing', 'sending'])->get() as $row) {

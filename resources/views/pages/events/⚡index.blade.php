@@ -94,7 +94,7 @@ new #[Title('История событий')] class extends Component
 ?>
 
 <div>
-    <div class="flex items-start gap-4">
+    <div class="flex flex-col items-start gap-4 md:flex-row">
         <div>
             <flux:heading level="1" size="xl">{{ __('The history of events') }}</flux:heading>
             <flux:text class="mt-1">
@@ -103,7 +103,7 @@ new #[Title('История событий')] class extends Component
             </flux:text>
         </div>
 
-        <flux:spacer />
+        <flux:spacer class="hidden md:block" />
 
         <flux:modal.trigger name="clear-event-history">
             <flux:button variant="danger" size="sm" icon="trash" class="cursor-pointer">
@@ -133,29 +133,35 @@ new #[Title('История событий')] class extends Component
         <div class="mt-5 [--flux-bleed:1rem]">
             <flux:table bleed>
                 <flux:table.columns>
-                    <flux:table.column>{{ __('Received at') }}</flux:table.column>
+                    <flux:table.column class="max-md:hidden">{{ __('Received at') }}</flux:table.column>
                     <flux:table.column>{{ __('Camera name') }}</flux:table.column>
-                    <flux:table.column>{{ __('Channel') }}</flux:table.column>
-                    <flux:table.column>{{ __('Rule') }}</flux:table.column>
-                    <flux:table.column>{{ __('Status') }}</flux:table.column>
-                    <flux:table.column>{{ __('Delivery') }}</flux:table.column>
-                    <flux:table.column>Наблюдения</flux:table.column>
+                    <flux:table.column class="max-md:hidden">{{ __('Channel') }}</flux:table.column>
+                    <flux:table.column class="max-md:hidden">{{ __('Rule') }}</flux:table.column>
+                    <flux:table.column class="max-md:hidden">{{ __('Status') }}</flux:table.column>
+                    <flux:table.column class="max-md:hidden">{{ __('Delivery') }}</flux:table.column>
+                    <flux:table.column class="max-md:hidden">Наблюдения</flux:table.column>
                     <flux:table.column>{{ __('Actions') }}</flux:table.column>
                 </flux:table.columns>
 
                 <flux:table.rows>
                     @foreach ($this->events as $event)
                         <flux:table.row>
-                            <flux:table.cell>{{ $event->created_at->format('d.m.Y H:i:s') }}</flux:table.cell>
-                            <flux:table.cell>{{ $event->camera_name }}</flux:table.cell>
-                            <flux:table.cell>{{ $event->channel }}</flux:table.cell>
+                            <flux:table.cell class="max-md:hidden">{{ $event->created_at->format('d.m.Y H:i:s') }}</flux:table.cell>
                             <flux:table.cell>
+                                <div class="max-md:max-w-[55vw] max-md:truncate">{{ $event->camera_name }}</div>
+                                <div class="md:hidden text-xs" data-mobile-delivery>
+                                    {{ $event->created_at->format('d.m H:i') }} · {{ __(ucfirst($event->status)) }}
+                                    · MAX {{ $event->recipients_sent }}/{{ $event->recipients_total }}
+                                </div>
+                            </flux:table.cell>
+                            <flux:table.cell class="max-md:hidden">{{ $event->channel }}</flux:table.cell>
+                            <flux:table.cell class="max-md:hidden">
                                 <div>{{ $event->rule_title ?? $event->rule }}</div>
                                 @if ($event->rule_title !== null && $event->rule_title !== $event->rule)
                                     <flux:text class="text-xs">{{ $event->rule }}</flux:text>
                                 @endif
                             </flux:table.cell>
-                            <flux:table.cell>
+                            <flux:table.cell class="max-md:hidden">
                                 <flux:badge
                                     color="{{ match ($event->status) {
                                         'completed' => 'green',
@@ -168,10 +174,10 @@ new #[Title('История событий')] class extends Component
                                     {{ __(ucfirst($event->status)) }}
                                 </flux:badge>
                             </flux:table.cell>
-                            <flux:table.cell>
+                            <flux:table.cell class="max-md:hidden">
                                 {{ $event->recipients_sent }} / {{ $event->recipients_total }}
                             </flux:table.cell>
-                            <flux:table.cell>{{ $event->observations_count }}</flux:table.cell>
+                            <flux:table.cell class="max-md:hidden">{{ $event->observations_count }}</flux:table.cell>
                             <flux:table.cell>
                                 <flux:modal.trigger name="event-details">
                                     <flux:button

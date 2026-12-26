@@ -12,6 +12,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property int|null $delivery_job_id
+ * @property string|null $delivery_bot
+ */
 class CameraEvent extends Model
 {
     /** @use HasFactory<CameraEventFactory> */
@@ -20,7 +24,7 @@ class CameraEvent extends Model
     /** @var list<string> */
     public const TERMINAL_STATUSES = ['skipped', 'completed', 'failed'];
 
-    protected $hidden = ['max_media_token', 'media_bot_key', 'delivery_owner'];
+    protected $hidden = ['delivery_bot', 'max_media_token', 'media_bot_key', 'delivery_owner'];
 
     /** @return HasMany<MaxDelivery, $this> */
     public function deliveries(): HasMany

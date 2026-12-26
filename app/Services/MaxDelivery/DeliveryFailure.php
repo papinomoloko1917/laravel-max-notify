@@ -27,7 +27,8 @@ final readonly class DeliveryFailure
 
         if ($error instanceof ConnectionException || $error instanceof UnexpectedValueException) {
             return match ($error->getMessage()) {
-                'destination_dns_unavailable','outbound_before_send','max_local_rate_limit' => new self('retry', $error->getMessage()),
+                'token_rotated','destination_dns_unavailable','outbound_before_send','max_local_rate_limit' => new self('retry', $error->getMessage()),
+                'bot_changed' => new self('cancelled', 'bot_changed'),
                 'outbound_tls_verification_failed','max_bot_ca_unavailable' => new self('failed', 'tls'),
                 'max_bot_origin_denied','max_image_url_denied','max_image_origin_or_path_denied','max_address_denied','max_token_format',
                 'MAX bot token is not configured' => new self('failed', 'configuration'),

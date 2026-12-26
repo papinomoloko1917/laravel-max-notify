@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
+ * @property int $client_version
  * @property array<int,array<string,mixed>> $decisions
  */
 final class MaxDelivery extends Model

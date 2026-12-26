@@ -59,6 +59,7 @@ function phaseFourArchived(CameraEvent $event, string $kind = 'overview'): Camer
 }
 
 beforeEach(function () {
+    config(['services.max.base_url' => 'https://platform-api2.max.ru', 'services.max.token' => 'synthetic-token']);
     Storage::fake('local');
     Http::preventStrayRequests();
     Http::fake(['http://camera.test/*' => fn () => Http::response(syntheticEventJpeg(160, 120), 200, ['Content-Type' => 'image/jpeg'])]);
@@ -200,7 +201,6 @@ test('the worker sends one composite upload even with multiple recipients and pr
     $source->camera->clients()->attach(Client::factory()->count(2)->sequence(['max_chat_id' => 42], ['max_chat_id' => 43])->create());
     expect(phaseFourIngest($source, new CameraEventImages(syntheticEventJpeg(320, 180), syntheticEventJpeg(120, 120, 'target'))))->toBe(IngestionResult::Accepted);
     $event = CameraEvent::sole();
-    config(['services.max.base_url' => 'https://platform-api2.max.ru', 'services.max.token' => 'synthetic-token']);
     $sent = $uploads = 0;
     Http::fake([
         'https://platform-api2.max.ru/uploads*' => Http::response(['url' => 'https://iu.oneme.ru/uploadImage']),
