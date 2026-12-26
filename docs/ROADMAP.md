@@ -1,5 +1,7 @@
 # max-notify — Learning & Development Roadmap
 
+Phase 6.2 — [живая приёмка доставки B](DAHUA_HARDWARE_ACCEPTANCE.md). Выполнена предварительная проверка стенда. До согласования реальной отправки этап остаётся открытым.
+
 This roadmap is incremental. It describes direction, not a checklist that must be implemented immediately.
 
 Rule:
