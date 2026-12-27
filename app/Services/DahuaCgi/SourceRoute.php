@@ -33,7 +33,9 @@ final readonly class SourceRoute
             || ! in_array($source->event_code, SnapEvent::CODES, true) || ! isset(SnapEvent::ACTIONS[$source->action_policy])
             || ! in_array($source->image_layout, ['single', 'ranged'], true) || $source->source_channel < 1
             || $source->hardware_channel === null || (! $discoverRule && $source->hardware_rule_id === null)
-            || ! $source->camera()->whereHas('rules', fn ($query) => $query->where('code', $source->rule_code))->exists()) {
+            || ($source->relationLoaded('camera') && $source->camera?->id === $source->camera_id && $source->camera->relationLoaded('rules')
+                ? ! $source->camera->rules->contains('code', $source->rule_code)
+                : ! $source->camera()->whereHas('rules', fn ($query) => $query->where('code', $source->rule_code))->exists())) {
             throw new UnexpectedValueException('cgi_configuration');
         }
 

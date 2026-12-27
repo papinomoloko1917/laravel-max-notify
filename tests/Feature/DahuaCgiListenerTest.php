@@ -126,6 +126,7 @@ test('each verified CGI layout reaches a database job and exactly one MAX JPEG',
         expect(fn () => app(CameraEventImageStore::class)->read($original))->toThrow(RuntimeException::class, 'image_quarantined');
         expect(fn () => DB::transaction(fn () => $original->update(['selected_for_max' => true])))->toThrow(QueryException::class);
         $this->actingAs(User::factory()->create())->get(route('events.images.show', [$event, $original]))->assertNotFound();
+        $this->get(route('events.images.show', [$event, $original, 'thumbnail' => 1]))->assertNotFound();
     }
 
     Http::fake([

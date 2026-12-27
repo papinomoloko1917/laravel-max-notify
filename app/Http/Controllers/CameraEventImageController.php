@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\CameraEventImage;
 use App\Models\User;
 use App\Services\CameraEvents\Images\CameraEventImageStore;
+use App\Services\CameraEvents\Images\CameraEventImageValidator;
 use Filament\Facades\Filament;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -23,6 +24,22 @@ class CameraEventImageController
 
         try {
             $jpeg = $store->read($record);
+            if ($request->boolean('thumbnail')) {
+                abort_unless($record->selected_for_max, 404);
+                $validator = new CameraEventImageValidator;
+                $info = $validator->inspect($jpeg, output: true);
+                $image = $validator->decode($jpeg, $info['width'], $info['height']);
+                $scale = min(1, 160 / $info['width'], 160 / $info['height']);
+                $thumb = imagescale($image, max(1, (int) ($info['width'] * $scale)), max(1, (int) ($info['height'] * $scale)));
+                abort_if(! $thumb, 404);
+                ob_start();
+                try {
+                    abort_unless(imagejpeg($thumb, null, 78), 404);
+                    $jpeg = (string) ob_get_contents();
+                } finally {
+                    ob_end_clean();
+                }
+            }
         } catch (RuntimeException) {
             abort(404);
         }

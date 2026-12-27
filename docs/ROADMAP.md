@@ -1,5 +1,7 @@
 # max-notify — Learning & Development Roadmap
 
+Phase 7.1 реализует [обзор оператора](MONITORING.md). Управление процессами CGI остаётся в Phase 7.2. Точка D открыта до профиля A на канале 13.
+
 Phase 6.2 — [живая приёмка доставки B](DAHUA_HARDWARE_ACCEPTANCE.md). Завершена 26 декабря 2026 года. Одна композиция подтверждена владельцем. Контрольная точка D остаётся открытой до проверки A на канале 13.
 
 This roadmap is incremental. It describes direction, not a checklist that must be implemented immediately.

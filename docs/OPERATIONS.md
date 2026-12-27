@@ -1,5 +1,7 @@
 # max-notify — Operations Runbook
 
+Для диагностики используйте [обзор оператора](MONITORING.md). При устаревшей отметке проверьте состояние процесса и доступ к общему тому. Не повторяйте unknown без сверки с получателем.
+
 ## Phase 6.1 delivery recovery
 
 Run the scheduler every minute and keep worker clocks synchronized. Share the database cache and private archive within one deployment only. Check `php artisan max:recover-deliveries --dry-run` and worker health before intervention. A waiting job already tracked by ID needs a running worker. Reconcile unknown with the recipient before any manual action. Avoid bulk queue retries. Drain old work before switching bots or upgrading to migration 27. See [recovery drills](MAX_DELIVERY_AUDIT.md).

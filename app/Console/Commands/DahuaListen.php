@@ -92,6 +92,8 @@ class DahuaListen extends Command implements SignalableCommandInterface
             $ownsLock = true;
             $attempt = 0;
             $referenceKey = $this->option('event-refs') ? random_bytes(32) : null;
+            $heartbeatAt = null;
+            $lastError = null;
             $counter = array_fill_keys(['accepted', 'ignored', 'invalid', 'conflict', 'unavailable', 'filtered',
                 'malformed', 'corrected', 'original_target', 'reconnect', 'dropped'], 0);
             while (! $this->stopping) {
@@ -104,6 +106,7 @@ class DahuaListen extends Command implements SignalableCommandInterface
                     $source = $this->source($sourceId, allowDisabled: $discoverRule);
                     $signature = SourceRoute::signature($source);
                     $nextCheck = 0;
+                    ListenerStatus::metrics($sourceId, $counter, $heartbeatAt, $lastError);
                     ListenerStatus::store($sourceId, 'connecting');
                     $subscription->run(
                         $source,
@@ -133,10 +136,12 @@ class DahuaListen extends Command implements SignalableCommandInterface
 
                             return true;
                         },
-                        function (string $type, string $body, int $received) use ($source, $sourceId, $signature, $ingestion, $normalizer, $pair, $discoverRule, $sessionStarted, $referenceKey, &$lastHeartbeat, &$heartbeat, &$counter): void {
+                        function (string $type, string $body, int $received) use ($source, $sourceId, $signature, $ingestion, $normalizer, $pair, $discoverRule, $sessionStarted, $referenceKey, &$lastHeartbeat, &$heartbeatAt, &$lastError, &$heartbeat, &$counter): void {
                             $fields = $pair->accept($type, $body, $received);
                             if (SnapEventPair::heartbeat($type, $body)) {
                                 $heartbeat = true;
+                                $heartbeatAt = time();
+                                ListenerStatus::metrics($sourceId, $counter, $heartbeatAt, $lastError);
                                 ListenerStatus::store($sourceId, 'connected');
                                 if ($lastHeartbeat === null || $this->option('diagnostic') || $source->mode !== 'active') {
                                     $this->metrics($sourceId, $lastHeartbeat === null
@@ -203,12 +208,16 @@ class DahuaListen extends Command implements SignalableCommandInterface
                             $result = $ingestion->ingest($sourceId, $input, CarbonImmutable::now(), $source->camera_id, images: $images, cgiConfiguration: $signature);
                             $metrics['ingestion_ms'] = self::ms(hrtime(true) - $ingestStarted);
                             $counter[strtolower($result->name)]++;
+                            if (in_array($result, [IngestionResult::Invalid, IngestionResult::Conflict, IngestionResult::Unavailable], true)) {
+                                $lastError = 'cgi_' . strtolower($result->name);
+                            }
                             if ($result === IngestionResult::Accepted) {
                                 $record = $source->observations()->where('request_id', $input['request_id'])->first();
                                 $verified = $record?->metadata['cgi_images'] ?? [];
                                 $counter['corrected'] += (int) isset($verified['overview_correction']);
                                 $counter['original_target'] += (int) ($verified['original_target'] ?? false);
                             }
+                            ListenerStatus::metrics($sourceId, $counter, $heartbeatAt, $lastError);
                             $this->metrics($sourceId, $metrics + ['result' => strtolower($result->name)]);
                             if ($result === IngestionResult::Unavailable) {
                                 throw new UnexpectedValueException('cgi_ingestion_unavailable');
@@ -230,6 +239,8 @@ class DahuaListen extends Command implements SignalableCommandInterface
                         $counter['dropped']++;
                     }
                     if (! $lockLost) {
+                        $lastError = $reason;
+                        ListenerStatus::metrics($sourceId, $counter, $heartbeatAt, $lastError);
                         ListenerStatus::store($sourceId, $reason === 'cgi_authentication_failed' ? 'authentication_failed' : 'disconnected');
                     }
                     Log::warning('Dahua CGI subscription ended', [
@@ -253,6 +264,9 @@ class DahuaListen extends Command implements SignalableCommandInterface
                 unset($reason);
                 if (! $this->stopping) {
                     $counter['reconnect']++;
+                }
+                if (! $lockLost) {
+                    ListenerStatus::metrics($sourceId, $counter, $heartbeatAt, $lastError);
                 }
                 $this->metrics($sourceId, ['counters' => $counter]);
                 $until = hrtime(true) + ($delay * 1000 + random_int(0, 1000)) * 1_000_000;

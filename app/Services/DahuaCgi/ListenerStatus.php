@@ -47,6 +47,38 @@ final class ListenerStatus
         return $status;
     }
 
+    /** @param array<string,int> $counts */
+    public static function metrics(int $id, array $counts, ?int $heartbeat, ?string $error): void
+    {
+        try {
+            $path = Storage::disk('local')->path("dahua-listener/$id.metrics");
+            $json = json_encode(compact('counts', 'heartbeat', 'error'), JSON_THROW_ON_ERROR);
+            if (! is_link($path . '.part') && @file_put_contents($path . '.part', $json, LOCK_EX) === strlen($json)) {
+                @rename($path . '.part', $path);
+            }
+        } catch (Throwable) {
+        }
+    }
+
+    /** @return array{state:string,heartbeat:?int,accepted:int,reconnect:int,errors:int,error:?string} */
+    public static function summary(int $id): array
+    {
+        $disk = Storage::disk('local');
+        $file = $disk->path("dahua-listener/$id.metrics");
+        $data = json_decode(is_link($file) ? '' : (string) @file_get_contents($file, false, null, 0, 2048), true);
+        $counts = (array) ($data['counts'] ?? []);
+        $error = $data['error'] ?? null;
+        $state = self::read($id);
+        if ($state === null && is_file($disk->path(self::path($id)))) {
+            $state = self::hasOwner($id) ? 'stale' : 'stopped';
+        }
+
+        return ['state' => $state ?? 'unknown', 'heartbeat' => isset($data['heartbeat']) ? (int) $data['heartbeat'] : null,
+            'accepted' => (int) ($counts['accepted'] ?? 0), 'reconnect' => (int) ($counts['reconnect'] ?? 0),
+            'errors' => array_sum(array_map('intval', array_intersect_key($counts, array_flip(['invalid', 'conflict', 'unavailable', 'malformed', 'dropped'])))),
+            'error' => is_string($error) && preg_match('/^(cgi|jpeg)_[a-z_]{1,60}$/D', $error) ? $error : null];
+    }
+
     private static function hasOwner(int $sourceId): bool
     {
         $path = Storage::disk('local')->path(self::lockPath($sourceId));

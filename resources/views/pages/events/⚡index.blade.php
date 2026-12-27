@@ -27,6 +27,23 @@ new #[Title('История событий')] class extends Component
     ];
 
     public string $filter = 'all';
+    #[\Livewire\Attributes\Url]
+    public string $delivery = '';
+
+    public function mount(): void
+    {
+        $status = request('status');
+        if (is_string($status) && isset($this->filterOptions[$status])) {
+            $this->filter = $status;
+        }
+        if (request()->integer('detail')) {
+            $this->showDetails(request()->integer('detail'));
+        }
+    }
+    public function updatedDelivery(): void
+    {
+        $this->resetPage();
+    }
 
     public ?int $selectedEventId = null;
 
@@ -35,6 +52,7 @@ new #[Title('История событий')] class extends Component
     {
         return CameraEvent::query()
             ->when($this->filter !== 'all', fn ($query) => $query->where('status', $this->filter))
+            ->when(isset(MaxDelivery::LABELS[$this->delivery]), fn ($q) => $q->whereHas('deliveries', fn ($rows) => $rows->where('status', $this->delivery)))
             ->withCount('observations')
             ->orderByDesc('id')
             ->paginate(10);
@@ -94,6 +112,10 @@ new #[Title('История событий')] class extends Component
 ?>
 
 <div>
+    <flux:select wire:model.live="delivery" aria-label="Доставка MAX" class="mb-3 max-w-xs">
+    <option value="">Все доставки MAX</option>
+    @foreach(MaxDelivery::LABELS as $code=>$label)<option value="{{ $code }}">{{ $label }}</option>@endforeach
+    </flux:select>
     <div class="flex flex-col items-start gap-4 md:flex-row">
         <div>
             <flux:heading level="1" size="xl">{{ __('The history of events') }}</flux:heading>
