@@ -79,7 +79,7 @@ final class ListenerStatus
             'error' => is_string($error) && preg_match('/^(cgi|jpeg)_[a-z_]{1,60}$/D', $error) ? $error : null];
     }
 
-    private static function hasOwner(int $sourceId): bool
+    public static function hasOwner(int $sourceId): bool
     {
         $path = Storage::disk('local')->path(self::lockPath($sourceId));
         $lock = is_link($path) ? false : @fopen($path, 'r');

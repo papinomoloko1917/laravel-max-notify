@@ -19,8 +19,8 @@ final readonly class SourceRoute
         $device = $source->dahuaDevice;
 
         return hash('sha256', serialize([
-            $source->getRawOriginal(),
-            $device?->getRawOriginal(),
+            array_intersect_key($source->getRawOriginal(), array_flip(['id', 'camera_id', 'dahua_device_id', 'transport', 'source_channel', 'hardware_channel', 'analytics_origin', 'mode', 'is_active', 'hardware_rule_id', 'rule_code', 'event_code', 'action_policy', 'image_layout', 'jpeg_profile'])),
+            array_intersect_key($device?->getRawOriginal() ?? [], array_flip(['is_active', 'snapshot_base_url', 'snapshot_username', 'snapshot_password'])),
         ]));
     }
 

@@ -8,12 +8,14 @@ use App\Services\CameraEvents\Images\DahuaJpegNormalizer;
 use App\Services\CameraEvents\IngestionResult;
 use App\Services\DahuaCgi\DiagnosticFrame;
 use App\Services\DahuaCgi\ListenerStatus;
+use App\Services\DahuaCgi\ManagedSession;
 use App\Services\DahuaCgi\SnapEvent;
 use App\Services\DahuaCgi\SnapEventPair;
 use App\Services\DahuaCgi\SnapSubscription;
 use App\Services\DahuaCgi\SourceRoute;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Console\Command\SignalableCommandInterface;
@@ -24,7 +26,7 @@ class DahuaListen extends Command implements SignalableCommandInterface
 {
     private bool $stopping = false;
 
-    protected $signature = 'dahua:listen {source : CGI source ID} {--dry-run : Validate configuration and network policy without HTTP} {--diagnostic : Receive without creating events or jobs} {--discover-rule : Inspect RuleID for the configured code and channel in diagnostic mode} {--event-refs : Emit per-run opaque event references for acceptance counting}';
+    protected $signature = 'dahua:listen {--standalone : Reserve the legacy Compose service slot} {--managed=} {--parent=} {source : CGI source ID} {--dry-run : Validate configuration and network policy without HTTP} {--diagnostic : Receive without creating events or jobs} {--discover-rule : Inspect RuleID for the configured code and channel in diagnostic mode} {--event-refs : Emit per-run opaque event references for acceptance counting}';
 
     protected $description = 'Listen to one Dahua CGI Snap Manager source';
 
@@ -71,12 +73,24 @@ class DahuaListen extends Command implements SignalableCommandInterface
             }
         }
 
+        $session = $this->option('managed') === null ? null : new ManagedSession($sourceId, (int) $this->option('managed'), (int) $this->option('parent'), (bool) $this->option('diagnostic'));
         $directory = Storage::disk('local')->path('dahua-listener');
         if (is_link($directory) || (! is_dir($directory) && ! @mkdir($directory, 0700, true) && ! is_dir($directory))) {
             return self::FAILURE;
         }
+        // The optional legacy Compose daemon must never compete with a supervisor.
+        // Manual CLI diagnostics still use only the individual source lock.
+        if ($this->option('standalone')) {
+            $gate = $directory . '/manager.lock';
+            $standalone = is_link($gate) ? false : @fopen($gate, 'ce');
+            if (! $standalone || ! flock($standalone, LOCK_SH | LOCK_NB)) {
+                $this->warn('Manager slot unavailable. Standalone service stopped.');
+
+                return self::SUCCESS;
+            }
+        }
         $path = Storage::disk('local')->path(ListenerStatus::lockPath($sourceId));
-        $lock = is_link($path) ? false : @fopen($path, 'c');
+        $lock = is_link($path) ? false : @fopen($path, 'ce');
         if ($lock === false) {
             return self::FAILURE;
         }
@@ -96,7 +110,7 @@ class DahuaListen extends Command implements SignalableCommandInterface
             $lastError = null;
             $counter = array_fill_keys(['accepted', 'ignored', 'invalid', 'conflict', 'unavailable', 'filtered',
                 'malformed', 'corrected', 'original_target', 'reconnect', 'dropped'], 0);
-            while (! $this->stopping) {
+            while (! $this->stopping && (! $session || $session->alive())) {
                 $delay = min(60, 2 ** min(6, $attempt));
                 $heartbeat = false;
                 $sessionStarted = hrtime(true);
@@ -105,15 +119,19 @@ class DahuaListen extends Command implements SignalableCommandInterface
                 try {
                     $source = $this->source($sourceId, allowDisabled: $discoverRule);
                     $signature = SourceRoute::signature($source);
+                    if ($session && ! $session->current($signature)) {
+                        return self::SUCCESS;
+                    }
                     $nextCheck = 0;
                     ListenerStatus::metrics($sourceId, $counter, $heartbeatAt, $lastError);
                     ListenerStatus::store($sourceId, 'connecting');
                     $subscription->run(
                         $source,
-                        function () use (&$lockLost, &$nextCheck, $sourceId, $signature, $lock, $path, $pair, $discoverRule): bool {
-                            if ($this->stopping) {
+                        function () use ($session, $sessionStarted, &$lockLost, &$nextCheck, $sourceId, $signature, $lock, $path, $pair, $discoverRule): bool {
+                            if ($this->stopping || ($session && ! $session->alive())) {
                                 return false;
                             }
+                            $session?->checkDeadline($sessionStarted);
                             $pair->checkDeadline(hrtime(true));
                             clearstatcache(true, $path);
                             $file = @stat($path);
@@ -129,16 +147,17 @@ class DahuaListen extends Command implements SignalableCommandInterface
                             $nextCheck = hrtime(true) + 2_000_000_000;
 
                             $current = $this->source($sourceId, allowDisabled: $discoverRule);
-                            if (! hash_equals($signature, SourceRoute::signature($current))) {
+                            if (($session && ! $session->current($signature)) || ! hash_equals($signature, SourceRoute::signature($current))) {
                                 return false;
                             }
                             SourceRoute::configuredOrigin($current, $discoverRule);
 
                             return true;
                         },
-                        function (string $type, string $body, int $received) use ($source, $sourceId, $signature, $ingestion, $normalizer, $pair, $discoverRule, $sessionStarted, $referenceKey, &$lastHeartbeat, &$heartbeatAt, &$lastError, &$heartbeat, &$counter): void {
+                        function (string $type, string $body, int $received) use ($session, $source, $sourceId, $signature, $ingestion, $normalizer, $pair, $discoverRule, $sessionStarted, $referenceKey, &$lastHeartbeat, &$heartbeatAt, &$lastError, &$heartbeat, &$counter): void {
                             $fields = $pair->accept($type, $body, $received);
                             if (SnapEventPair::heartbeat($type, $body)) {
+                                $session?->heartbeat();
                                 $heartbeat = true;
                                 $heartbeatAt = time();
                                 ListenerStatus::metrics($sourceId, $counter, $heartbeatAt, $lastError);
@@ -186,6 +205,9 @@ class DahuaListen extends Command implements SignalableCommandInterface
                                 $overview = $normalizer->verify($images->overview ?? '', $source->jpeg_profile);
                                 $overviewMs = self::ms(hrtime(true) - $verifyStarted);
                                 $target = $images->target === null ? null : $normalizer->verify($images->target, null);
+                                if ($session?->report(['code' => $fields['EventBaseInfo.Code'], 'channel' => $source->hardware_channel, 'rule' => $source->hardware_rule_id, 'action' => $metrics['event_action'], 'object' => $metrics['object_action'], 'overview' => [$overview->info['width'], $overview->info['height']], 'target' => $target ? [$target->info['width'], $target->info['height']] : null, 'corrected' => $overview->correctionProfile !== null])) {
+                                    $this->stopping = true;
+                                }
                                 event(new DiagnosticFrame($sourceId, array_intersect_key($fields, array_flip([
                                     'EventBaseInfo.Code', 'EventBaseInfo.Action', 'EventID', 'GroupID', 'Object.ObjectID',
                                     'Action', 'Object.Action', 'Channel', 'RuleID', 'Name', 'RuleName',
@@ -224,10 +246,13 @@ class DahuaListen extends Command implements SignalableCommandInterface
                             }
                         },
                         $discoverRule,
-                        fn (int $received, bool $digest) => $this->metrics($sourceId, [
-                            'headers_ms' => self::ms($received - $sessionStarted),
-                            'digest_challenge' => $digest,
-                        ]),
+                        function (int $received, bool $digest) use ($session, $sourceId, $sessionStarted): void {
+                            $session?->headers($digest);
+                            $this->metrics($sourceId, [
+                                'headers_ms' => self::ms($received - $sessionStarted),
+                                'digest_challenge' => $digest,
+                            ]);
+                        },
                     );
                 } catch (Throwable $exception) {
                     $reason = $exception instanceof UnexpectedValueException && preg_match('/\A(?:cgi|jpeg)_[a-z_]+\z/D', $exception->getMessage()) === 1
@@ -248,6 +273,13 @@ class DahuaListen extends Command implements SignalableCommandInterface
                         'reason' => $reason,
                         'buffered_data_discarded' => in_array($reason, ['cgi_backlog_limit', 'cgi_buffer_limit'], true),
                     ]);
+                    if ($exception instanceof QueryException && $session) {
+                        return self::FAILURE;
+                    }
+                    $session?->failure($reason);
+                    if ($reason === 'cgi_authentication_failed') {
+                        return self::SUCCESS;
+                    }
                     // A disabled, incomplete or removed source needs explicit operator action.
                     if ($reason === 'cgi_source_disabled') {
                         return self::SUCCESS;
@@ -258,9 +290,7 @@ class DahuaListen extends Command implements SignalableCommandInterface
                 if ($stable) {
                     $delay = 1;
                 }
-                if (($reason ?? '') === 'cgi_authentication_failed') {
-                    $delay = 60;
-                }
+
                 unset($reason);
                 if (! $this->stopping) {
                     $counter['reconnect']++;
@@ -270,7 +300,7 @@ class DahuaListen extends Command implements SignalableCommandInterface
                 }
                 $this->metrics($sourceId, ['counters' => $counter]);
                 $until = hrtime(true) + ($delay * 1000 + random_int(0, 1000)) * 1_000_000;
-                while (! $this->stopping && hrtime(true) < $until) {
+                while (! $this->stopping && (! $session || $session->alive()) && hrtime(true) < $until) {
                     usleep(100000);
                 }
             }

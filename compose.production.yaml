@@ -45,14 +45,34 @@ services:
     command: ["php", "artisan", "schedule:work"]
     stop_grace_period: 15s
 
+  dahua-manager:
+    stop_signal: SIGTERM
+    <<: *app
+    profiles: [dahua-manager]
+    environment:
+      DAHUA_BLOCK_LOCAL_SUBNETS: "true"
+      PGCONNECT_TIMEOUT: "5"
+      PGOPTIONS: "-c statement_timeout=5000 -c lock_timeout=3000"
+      DAHUA_MANAGER_LIMIT: ${DAHUA_MANAGER_LIMIT:-4}
+    command: ["php", "artisan", "dahua:manage"]
+    mem_limit: ${DAHUA_MANAGER_MEMORY:-1536m}
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "php", "artisan", "dahua:manage", "--health"]
+      interval: 20s
+      timeout: 8s
+      retries: 3
+      start_period: 30s
+
   dahua-listener:
+    stop_signal: SIGTERM
     <<: *app
     profiles: [dahua]
     environment:
       DAHUA_BLOCK_LOCAL_SUBNETS: "true"
       PGCONNECT_TIMEOUT: "5"
       PGOPTIONS: "-c statement_timeout=5000 -c lock_timeout=3000"
-    command: ["php", "-d", "memory_limit=192M", "artisan", "dahua:listen", "${DAHUA_LISTENER_SOURCE:-0}"]
+    command: ["php", "-d", "memory_limit=192M", "artisan", "dahua:listen", "--standalone", "${DAHUA_LISTENER_SOURCE:-0}"]
     mem_limit: 256m
     restart: on-failure
     stop_grace_period: 30s

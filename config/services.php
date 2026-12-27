@@ -36,6 +36,7 @@ return [
     ],
 
     'dahua' => [
+        'max_listeners' => (int) env('DAHUA_MANAGER_LIMIT', 4),
         'allowed_networks' => env('DAHUA_ALLOWED_NETWORKS', ''),
         'allowed_ports' => env('DAHUA_ALLOWED_PORTS', '80,443'),
         'denied_networks' => env('DAHUA_DENIED_NETWORKS', ''),

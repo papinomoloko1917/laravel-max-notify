@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Cameras\Pages;
 
+use App\Filament\Pages\Subscriptions;
 use App\Filament\Resources\Cameras\CameraResource;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
@@ -17,7 +18,7 @@ class ViewCamera extends ViewRecord
             Action::make('rules')
                 ->label('Правила камеры')
                 ->url(fn (): string => route('cameras.rules', $this->getRecord())),
-            EditAction::make(),
+            Action::make('subscriptions')->label('Подписки Dahua')->url(fn () => Subscriptions::getUrl(['camera' => $this->getRecord()->getKey()])), EditAction::make(),
         ];
     }
 }

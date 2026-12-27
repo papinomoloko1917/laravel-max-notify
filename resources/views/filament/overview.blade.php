@@ -91,7 +91,7 @@ $problem=$alerts||$issues||$components['Очередь БД'][0]==='disabled'||c
 <div class="tile"><div class="row"><b>@if($title==='MAX Bot API')<a href="{{ route('max-bot.edit') }}">MAX Bot API ↗</a>@elseif($title==='Dahua CGI')<a href="#sources">Dahua CGI ↗</a>@else{{ $title }}@endif</b><span class="{{ $state }}">● {{ $states[$state] }}</span></div><small>{{ $hint }}</small></div>
 @endforeach
 </div></div>
-<div class="box" id="sources"><h3>Подписки CGI</h3>
+<div class="box" id="sources"><h3><a href="{{ \App\Filament\Pages\Subscriptions::getUrl() }}">Подписки Dahua ↗</a></h3>
 @if(!$sources)<span class="muted">Источники CGI не настроены</span>@else
 <div class="scroll"><table><thead><tr>@foreach(['Камера / устройство','Канал','Аналитика','Режим','Соединение','Heartbeat','Событие','Принято','Переподкл.','Ошибки','Причина'] as $head)<th>{{ $head }}</th>@endforeach</tr></thead>
 <tbody>@foreach($sources as $s)

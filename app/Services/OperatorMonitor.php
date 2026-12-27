@@ -164,7 +164,13 @@ final class OperatorMonitor
             $stats['last'] && $stats['last'] < time() - 900 => 'stale',
             default => 'unknown',
         };
+        $managed = DB::table('listener_controls')->selectRaw("count(*) filter(where desired='running') expected,count(*) filter(where state in ('authentication_failed','configuration_error','backoff')) faults,coalesce(sum(crashes),0) crashes")->first();
+        [$managerState,$managerAt] = ProcessPulse::status('manager', 30);
+        $snapshot = json_decode((string) Storage::disk('local')->get('dahua-listener/manager.json'), true);
+        $running = $managerState === 'ok' ? (int) ($snapshot['count'] ?? 0) : '—';
+        $rss = $managerState === 'ok' && isset($snapshot['rss']) ? round($snapshot['rss'] / 1024) . ' МиБ' : '—';
         $components = [
+            'Менеджер CGI' => [! $managed->expected && $managerState === 'unknown' ? 'disabled' : $managerState, "$managerAt · Запрошено $managed->expected · Процессов $running · Ошибок $managed->faults · Аварий $managed->crashes · RSS $rss"],
             'Laravel' => ['ok', 'Запрос выполнен'],
             'PostgreSQL' => ['ok', 'Запросы выполнены'],
             'Очередь БД' => [$failed || $backlog ? 'warning' : (config('queue.default') === 'database' ? 'ok' : 'disabled'), "$jobs заданий · $failed ошибок"],

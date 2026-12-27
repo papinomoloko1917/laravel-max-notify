@@ -2,7 +2,9 @@
 
 namespace App\Filament\Resources\DahuaDevices\Pages;
 
+use App\Filament\Pages\Subscriptions;
 use App\Filament\Resources\DahuaDevices\DahuaDeviceResource;
+use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Resources\Pages\ViewRecord;
 
@@ -12,6 +14,6 @@ class ViewDahuaDevice extends ViewRecord
 
     protected function getHeaderActions(): array
     {
-        return [EditAction::make()];
+        return [Action::make('subscriptions')->label('Подписки Dahua')->url(fn () => Subscriptions::getUrl(['device' => $this->getRecord()->getKey()])), EditAction::make()];
     }
 }

@@ -1,5 +1,6 @@
 <?php
 
+use App\Filament\Pages\Subscriptions;
 use App\Jobs\ProcessCameraEvent;
 use App\Models\Camera;
 use App\Models\CameraEvent;
@@ -14,6 +15,9 @@ use App\Services\CameraEvents\Images\CameraEventImageValidator;
 use App\Services\CameraEvents\Images\DahuaJpegNormalizer;
 use App\Services\CameraEvents\IngestionResult;
 use App\Services\CameraEventSnapshotStore;
+use App\Services\DahuaCgi\ListenerAction;
+use App\Services\DahuaCgi\ListenerControl;
+use App\Services\DahuaCgi\ManagedSession;
 use App\Services\DahuaCgi\SnapEvent;
 use App\Services\DahuaCgi\SnapMultipart;
 use App\Services\DahuaCgi\SnapSubscription;
@@ -276,7 +280,7 @@ test('compatibility snapshot archives a private original, blocks rollback and pr
 });
 
 test('both Phase 5.6 migrations can roll back to the 23-migration schema and reapply', function () {
-    $this->artisan('migrate:rollback', ['--step' => 4, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 5, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(23);
     $camera = Camera::factory()->for(DahuaDevice::factory())->create([
         'channel' => 7, 'webhook_password' => 'fixture-only',
@@ -294,14 +298,14 @@ test('both Phase 5.6 migrations can roll back to the 23-migration schema and rea
     $credentials = $camera->getRawOriginal('webhook_password');
     $key = config('app.key');
     $this->artisan('migrate', ['--force' => true])->assertSuccessful();
-    expect(DB::table('migrations')->count())->toBe(27)
+    expect(DB::table('migrations')->count())->toBe(28)
         ->and($camera->eventSources()->sole()->mode)->toBe('active')
         ->and(config('app.key'))->toBe($key)
         ->and($camera->fresh()->getRawOriginal('webhook_password'))->toBe($credentials)
         ->and(DB::table('jobs')->sole()->payload)->toBe($queued)
         ->and($image->fresh()->validation_status)->toBe('valid')
         ->and($store->read($image->fresh()))->toBe($jpeg);
-    $this->artisan('migrate:rollback', ['--step' => 4, '--force' => true])->assertSuccessful();
+    $this->artisan('migrate:rollback', ['--step' => 5, '--force' => true])->assertSuccessful();
     expect(DB::table('migrations')->count())->toBe(23)
         ->and($store->read($image->fresh()))->toBe($jpeg)
         ->and(DB::table('jobs')->sole()->payload)->toBe($queued);
@@ -454,4 +458,139 @@ test('recorder action profiles filter on event action and preserve distinct even
     expect(cgiTestFrame($source, $overview, $target, $cross))->toBeNull()
         ->and(cgiTestFrame($source, $overview, $target, $appear))->not->toBeNull();
     $this->assertDatabaseCount('jobs', 2);
+});
+
+test('manager defaults to stopped and serializes stale operator commands without changing routes', function () {
+    $source = cgiTestSource();
+    $service = app(ListenerControl::class);
+    $action = ListenerAction::class;
+    expect(DB::table('listener_controls')->count())->toBe(0)
+        ->and($service->request($source->id, $action::Start, 1, 0))->toBe('configuration_error')
+        ->and($service->request($source->id, $action::Diagnose, 1, 0, 2))->toBe('invalid_duration')
+        ->and($service->request($source->id, $action::Diagnose, 1, 0, 1))->toBe('queued')
+        ->and($service->request($source->id, $action::Diagnose, 2, 0))->toBe('stale_command')
+        ->and($service->request($source->id, $action::Start, 2, 1))->toBe('busy')
+        ->and($service->request($source->id, $action::End, 2, 1))->toBe('queued')
+        ->and(DB::table('listener_controls')->value('desired'))->toBe('stopped')
+        ->and(DB::table('listener_commands')->count())->toBe(6)
+        ->and($source->fresh()->mode)->toBe('diagnostic');
+    app(SourceRoute::class)->activate($source->id);
+    expect($service->request($source->id, $action::Start, 1, 2))->toBe('queued')
+        ->and($service->request($source->id, $action::Start, 1, 3))->toBe('busy')
+        ->and($service->request($source->id, $action::Diagnose, 2, 3))->toBe('busy')
+        ->and($service->request($source->id, $action::Restart, 2, 3))->toBe('queued')
+        ->and($service->request($source->id, $action::Stop, 1, 4))->toBe('queued')
+        ->and($source->fresh()->mode)->toBe('active');
+    Http::assertNothingSent();
+});
+
+test('managed session expires, fences stale writers and closes on first verified frame', function () {
+    $s = cgiTestSource();
+    $service = app(ListenerControl::class);
+    $action = ListenerAction::class;
+    $service->request($s->id, $action::Diagnose, 1, 0, 3);
+    $session = new ManagedSession($s->id, 1, posix_getppid(), true);
+    $hash = SourceRoute::signature($s);
+    expect($session->current($hash))->toBeTrue();
+    $session->headers(true);
+    $session->heartbeat();
+    expect($session->report(['overview' => [640, 480]]))->toBeTrue()
+        ->and($session->current($hash))->toBeFalse()
+        ->and(DB::table('listener_controls')->value('desired'))->toBe('stopped');
+    $service->request($s->id, $action::Diagnose, 1, 1, 3);
+    expect(fn () => $session->failure('cgi_authentication_failed'))->toThrow(UnexpectedValueException::class);
+    DB::table('listener_controls')->update(['until_at' => time() - 1]);
+    expect((new ManagedSession($s->id, 2, posix_getppid(), true))->current($hash))->toBeFalse();
+});
+
+test('subscription identity ignores display data and changes with credentials or policy', function () {
+    $s = cgiTestSource();
+    $hash = SourceRoute::signature($s);
+    $s->update(['name' => 'Changed']);
+    $s->dahuaDevice->update(['name' => 'Renamed']);
+    expect(SourceRoute::signature($s->fresh('dahuaDevice')))->toBe($hash);
+    $s->dahuaDevice->update(['snapshot_password' => 'synthetic-rotated']);
+    $new = SourceRoute::signature($s->fresh('dahuaDevice'));
+    expect($new)->not->toBe($hash);
+    $s->update(['hardware_rule_id' => 9]);
+    expect(SourceRoute::signature($s->fresh('dahuaDevice')))->not->toBe($new);
+});
+
+test('subscription page checks configuration without HTTP or credentials in markup', function () {
+    $s = cgiTestSource();
+    $this->get('/admin/subscriptions')->assertRedirect();
+    $this->actingAs(User::factory()->create());
+    Livewire\Livewire::test(Subscriptions::class)
+        ->assertSee($s->camera->name)->assertDontSee($s->dahuaDevice->snapshot_password)
+        ->call('command', $s->id, 'check', 0)->assertSee('без подключения')
+        ->call('command', $s->id, 'diagnose', 0)->assertSee('Остановить диагностику');
+    Http::assertNothingSent();
+});
+
+test('authentication rejection survives a manager restart but explicit operator revision clears the latch', function () {
+    $s = cgiTestSource('ipc', 'active');
+    $service = app(ListenerControl::class);
+    $action = ListenerAction::class;
+    $service->request($s->id, $action::Start, 1, 0);
+    $session = new ManagedSession($s->id, 1, posix_getppid(), false);
+    $signature = SourceRoute::signature($s);
+    expect($session->current($signature))->toBeTrue();
+    $session->failure('cgi_authentication_failed');
+    expect($session->current($signature))->toBeFalse()
+        ->and($session::blocked($s->id, 1, $signature))->toBeTrue()
+        ->and(DB::table('listener_commands')->value('result'))->toBe('authentication_failed')
+        ->and($service->request($s->id, $action::Restart, 1, 1))->toBe('queued')
+        ->and($session::blocked($s->id, 2, $signature))->toBeFalse();
+});
+
+test('legacy compose service yields to the manager before opening a CGI connection', function () {
+    Storage::disk('local')->makeDirectory('dahua-listener');
+    $lock = fopen(Storage::disk('local')->path('dahua-listener/manager.lock'), 'ce');
+    expect(flock($lock, LOCK_EX | LOCK_NB))->toBeTrue();
+    try {
+        $this->artisan('dahua:listen', ['source' => 1, '--standalone' => true])
+            ->expectsOutput('Manager slot unavailable. Standalone service stopped.')
+            ->assertSuccessful();
+        $this->artisan('dahua:manage')->assertFailed();
+    } finally {
+        fclose($lock);
+    }
+});
+
+test('managed heartbeat requires the current parent and never writes each pulse to PostgreSQL', function () {
+    $source = cgiTestSource();
+    $service = app(ListenerControl::class);
+    $service->request($source->id, ListenerAction::Diagnose, 1, 0);
+    $parent = posix_getppid();
+    $session = new ManagedSession($source->id, 1, $parent, true);
+    $other = new ManagedSession($source->id, 1, $parent + 1, true);
+    expect($other->current(SourceRoute::signature($source)))->toBeFalse()
+        ->and($session->current(SourceRoute::signature($source)))->toBeTrue();
+    $session->headers(true);
+    $start = hrtime(true) - 21_000_000_000;
+    expect(fn () => $session->checkDeadline($start))->toThrow(UnexpectedValueException::class, 'cgi_heartbeat_timeout');
+    $session->heartbeat();
+    $session->checkDeadline($start);
+    DB::enableQueryLog();
+    try {
+        $session->heartbeat();
+        expect(DB::getQueryLog())->toBeEmpty();
+    } finally {
+        DB::disableQueryLog();
+    }
+    $session->headers(true);
+    expect(fn () => $session->checkDeadline($start))->toThrow(UnexpectedValueException::class, 'cgi_heartbeat_timeout');
+});
+
+test('a running control prevents destructive rollback and a disabled camera blocks new diagnostics', function () {
+    $source = cgiTestSource();
+    $service = app(ListenerControl::class);
+    $action = ListenerAction::class;
+    $source->camera->update(['is_active' => false]);
+    expect($service->request($source->id, $action::Diagnose, 1, 0))->toBe('configuration_error');
+    $source->camera->update(['is_active' => true]);
+    expect($service->request($source->id, $action::Diagnose, 1, 0))->toBe('queued');
+    $migration = require database_path('migrations/2026_12_27_110000_create_listener_controls.php');
+    expect(fn () => $migration->down())->toThrow(RuntimeException::class, 'Stop managed listeners before rollback.')
+        ->and(DB::table('listener_controls')->value('desired'))->toBe('running');
 });

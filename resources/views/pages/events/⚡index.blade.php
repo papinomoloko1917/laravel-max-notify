@@ -30,6 +30,9 @@ new #[Title('История событий')] class extends Component
     #[\Livewire\Attributes\Url]
     public string $delivery = '';
 
+    #[\Livewire\Attributes\Url]
+    public int $camera = 0;
+
     public function mount(): void
     {
         $status = request('status');
@@ -51,6 +54,7 @@ new #[Title('История событий')] class extends Component
     public function events(): LengthAwarePaginator
     {
         return CameraEvent::query()
+            ->when($this->camera, fn ($q) => $q->where('camera_id', $this->camera))
             ->when($this->filter !== 'all', fn ($query) => $query->where('status', $this->filter))
             ->when(isset(MaxDelivery::LABELS[$this->delivery]), fn ($q) => $q->whereHas('deliveries', fn ($rows) => $rows->where('status', $this->delivery)))
             ->withCount('observations')
@@ -112,7 +116,8 @@ new #[Title('История событий')] class extends Component
 ?>
 
 <div>
-    <flux:select wire:model.live="delivery" aria-label="Доставка MAX" class="mb-3 max-w-xs">
+    @if($camera)<a href="{{ route('events.index') }}">Камера №{{ $camera }} · Снять фильтр</a>@endif
+    <flux:select wire:model.live="delivery"  aria-label="Доставка MAX" class="mb-3 max-w-xs">
     <option value="">Все доставки MAX</option>
     @foreach(MaxDelivery::LABELS as $code=>$label)<option value="{{ $code }}">{{ $label }}</option>@endforeach
     </flux:select>
