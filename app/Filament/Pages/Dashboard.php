@@ -10,6 +10,11 @@ class Dashboard extends BaseDashboard
 {
     protected static ?string $title = 'Обзор';
 
+    protected function getHeaderActions(): array
+    {
+        return [ConnectDevice::connectAction()];
+    }
+
     public function getWidgets(): array
     {
         return [

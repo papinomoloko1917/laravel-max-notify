@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\CameraEventImageController;
+use App\Http\Controllers\DahuaSetupController;
 use App\Http\Controllers\DahuaWebhookController;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Route;
@@ -29,6 +30,12 @@ Route::middleware('auth')->group(function () {
 $admin = Filament::getPanel('admin');
 Route::middleware([...$admin->getMiddleware(), ...$admin->getAuthMiddleware()])->group(function () use ($admin) {
     Route::prefix($admin->getPath())->group(function () {
+        Route::prefix('connect-device')->name('dahua.setup.')->controller(DahuaSetupController::class)->group(function () {
+            Route::post('discover', 'discover')->middleware('throttle:10,1')->name('discover');
+            Route::post('preview', 'preview')->name('preview');
+            Route::post('save', 'save')->name('save');
+            Route::post('cancel', 'cancel')->name('cancel');
+        });
         Route::livewire('/cameras/{camera}/rules', 'pages::cameras.rules')->whereNumber('camera')->name('cameras.rules');
         Route::livewire('/events', 'pages::events.index')->name('events.index');
         require __DIR__ . '/settings.php';

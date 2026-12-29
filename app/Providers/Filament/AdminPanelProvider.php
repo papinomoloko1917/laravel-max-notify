@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Pages\ConnectDevice;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\Subscriptions;
 use App\Filament\Resources\Cameras\CameraResource;
@@ -42,7 +43,7 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->databaseTransactions()
             ->resources([DahuaDeviceResource::class, CameraResource::class, ClientResource::class])
-            ->pages([Dashboard::class, Subscriptions::class])
+            ->pages([Dashboard::class, Subscriptions::class, ConnectDevice::class])
             ->navigationItems([
                 NavigationItem::make('Журнал событий')
                     ->icon(Heroicon::OutlinedClipboardDocumentList)

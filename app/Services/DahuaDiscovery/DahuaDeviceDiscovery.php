@@ -227,7 +227,18 @@ final class DahuaDeviceDiscovery
         if ($this->halt !== null || ! isset($this->channels->items[$channel])) {
             return new SnapshotCheck($this->halt ?? $slot->status, $channel);
         }
-        if ($slot->status === DiscoveryStatus::Invalid) {
+
+        return $this->snapshotForSlot($slot, $onPreview);
+    }
+
+    /** @param (Closure(string): void)|null $onPreview Only pass slots from the server-side discovery draft. */
+    public function snapshotForSlot(Channel $slot, ?Closure $onPreview = null): SnapshotCheck
+    {
+        $channel = $slot->number;
+        if ($this->halt !== null) {
+            return new SnapshotCheck($this->halt, $channel);
+        }
+        if ($channel < 1 || $channel > self::MAX_CHANNEL || $slot->status === DiscoveryStatus::Invalid) {
             return new SnapshotCheck(DiscoveryStatus::Invalid, $channel);
         }
         if (in_array($slot->connection, ['Empty', 'Disable', 'Unconnect'], true)) {

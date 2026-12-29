@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\DahuaDiscovery\ConnectionDraft;
 use App\Services\ProcessPulse;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -20,3 +21,6 @@ Schedule::command('camera-events:reconcile')
 Schedule::command('max:recover-deliveries')->everyMinute()->withoutOverlapping(5);
 
 Schedule::call(fn () => ProcessPulse::beat('scheduler'))->name('monitor:scheduler')->everyMinute();
+
+Schedule::call(fn () => ConnectionDraft::prune())
+    ->name('dahua:expire-drafts')->everyFiveMinutes()->withoutOverlapping(5);
