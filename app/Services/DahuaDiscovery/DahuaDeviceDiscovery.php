@@ -2,13 +2,16 @@
 
 namespace App\Services\DahuaDiscovery;
 
+use App\Services\CameraEvents\Images\CameraEventImageValidator;
 use App\Services\CameraEvents\Images\DahuaJpegNormalizer;
+use App\Services\CameraEvents\Images\VerifiedDahuaJpeg;
 use App\Services\DahuaCgi\SnapEvent;
 use App\Services\DahuaClient;
 use App\Services\DahuaNetworkPolicy;
 use App\Services\DahuaOrigin;
 use App\Services\LimitedSnapshotStream;
 use App\Services\PinnedHttp;
+use Closure;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use SensitiveParameter;
@@ -134,46 +137,54 @@ final class DahuaDeviceDiscovery
             return new Channels(DiscoveryStatus::Unsupported);
         }
 
-        $states = $this->connections();
+        [$stateStatus, $states] = $this->connections();
         $titles = $this->titles();
-        $stateStatus = is_array($states) ? DiscoveryStatus::Ok : $states;
         $titleStatus = is_array($titles) ? DiscoveryStatus::Ok : $titles;
-        $states = is_array($states) ? $states : [];
         $titles = is_array($titles) ? $titles : [];
         $items = [];
         foreach (array_keys($states + $titles) as $number) {
-            $items[$number] = new Channel($number, $titles[$number] ?? null, $states[$number] ?? null,
-                isset($states[$number]) ? DiscoveryStatus::Ok : ($stateStatus === DiscoveryStatus::Ok ? DiscoveryStatus::Unknown : $stateStatus));
+            $state = $states[$number] ?? ($stateStatus === DiscoveryStatus::Ok ? DiscoveryStatus::Unknown : $stateStatus);
+            $items[$number] = new Channel($number, $titles[$number] ?? null,
+                is_string($state) ? $state : null, is_string($state) ? DiscoveryStatus::Ok : $state);
         }
         ksort($items);
 
         return $this->channels = new Channels($this->halt ?? ($items === [] ? $stateStatus : DiscoveryStatus::Ok), $items, $titleStatus, $stateStatus);
     }
 
-    /** @return array<int,string>|DiscoveryStatus */
-    private function connections(): array|DiscoveryStatus
+    /** @return array{DiscoveryStatus, array<int,string|DiscoveryStatus>} */
+    private function connections(): array
     {
         $body = $this->read(self::STATES);
         if ($body instanceof DiscoveryStatus) {
-            return $body;
+            return [$body, []];
         }
-        $rows = json_decode($body, true, 8)['states'] ?? null;
-        if (! is_array($rows) || ! array_is_list($rows) || count($rows) > self::MAX_CHANNEL) {
-            return DiscoveryStatus::Invalid;
+        // Keep JSON objects distinct from arrays, including objects with numeric keys.
+        $rows = json_decode($body, false, 8)->states ?? null;
+        if (! is_array($rows) || count($rows) > self::MAX_CHANNEL) {
+            return [DiscoveryStatus::Invalid, []];
         }
         $states = [];
+        $status = $rows === [] ? DiscoveryStatus::Unknown : DiscoveryStatus::Ok;
         foreach ($rows as $row) {
-            $index = $row['channel'] ?? null;
-            $state = $row['connectionState'] ?? null;
-            if (! is_int($index) || $index < 0 || $index >= self::MAX_CHANNEL || isset($states[$index + 1])) {
-                return DiscoveryStatus::Invalid;
+            $index = $row->channel ?? null;
+            $state = $row->connectionState ?? null;
+            if (! is_int($index) || $index < 0 || $index >= self::MAX_CHANNEL) {
+                $status = DiscoveryStatus::Invalid;
+
+                continue;
             }
-            if (in_array($state, ['Connected', 'Unconnect', 'Empty', 'Disable', 'Connecting', 'UnInited', 'Hibernation'], true)) {
-                $states[$index + 1] = $state;
+            $number = $index + 1;
+            if (isset($states[$number]) || ! is_string($state)) {
+                $states[$number] = $status = DiscoveryStatus::Invalid;
+
+                continue;
             }
+            $states[$number] = in_array($state, ['Connected', 'Unconnect', 'Empty', 'Disable', 'Connecting', 'UnInited', 'Hibernation'], true)
+                ? $state : DiscoveryStatus::Unknown;
         }
 
-        return $states ?: DiscoveryStatus::Unknown;
+        return [$status, $states];
     }
 
     /** @return array<int,string>|DiscoveryStatus */
@@ -209,11 +220,15 @@ final class DahuaDeviceDiscovery
             $channels->status === DiscoveryStatus::Ok ? DiscoveryStatus::Unknown : $channels->status);
     }
 
-    public function getChannelSnapshot(int $channel): SnapshotCheck
+    /** @param (Closure(string): void)|null $onPreview Receives only a downsized JPEG, never the device payload. */
+    public function getChannelSnapshot(int $channel, ?Closure $onPreview = null): SnapshotCheck
     {
         $slot = $this->getChannelStatus($channel);
         if ($this->halt !== null || ! isset($this->channels->items[$channel])) {
             return new SnapshotCheck($this->halt ?? $slot->status, $channel);
+        }
+        if ($slot->status === DiscoveryStatus::Invalid) {
+            return new SnapshotCheck(DiscoveryStatus::Invalid, $channel);
         }
         if (in_array($slot->connection, ['Empty', 'Disable', 'Unconnect'], true)) {
             return new SnapshotCheck(DiscoveryStatus::SnapshotUnavailable, $channel);
@@ -222,19 +237,47 @@ final class DahuaDeviceDiscovery
         try {
             // Detect the verified layout on this particular sample. Never change the source profile.
             $jpeg = app(DahuaClient::class)->snapshotResult($this->origin, $user, $password, $channel, DahuaJpegNormalizer::COM_PADDING);
-
-            return new SnapshotCheck(DiscoveryStatus::Ok, $channel, $jpeg->info['width'], $jpeg->info['height'],
-                $jpeg->correctionProfile, hash('sha256', $jpeg->original));
+            $preview = $onPreview === null ? null : $this->preview($jpeg);
         } catch (RequestException $e) {
-            $status = $this->httpError($e->response->status());
+            $this->httpError($e->response->status());
+
+            return new SnapshotCheck($this->halt ?? DiscoveryStatus::SnapshotUnavailable, $channel);
         } catch (ConnectionException|UnexpectedValueException $e) {
-            $status = $this->failure($e);
+            return new SnapshotCheck($this->failure($e), $channel);
         } catch (\RuntimeException) {
-            $status = DiscoveryStatus::SnapshotUnavailable;
+            return new SnapshotCheck(DiscoveryStatus::SnapshotUnavailable, $channel);
         }
 
-        return new SnapshotCheck(in_array($status, [DiscoveryStatus::Unknown, DiscoveryStatus::Unsupported], true)
-            ? DiscoveryStatus::SnapshotUnavailable : $status, $channel);
+        if ($preview !== null) {
+            $onPreview($preview);
+        }
+
+        return new SnapshotCheck(DiscoveryStatus::Ok, $channel, $jpeg->info['width'], $jpeg->info['height'],
+            $jpeg->correctionProfile, hash('sha256', $jpeg->original));
+    }
+
+    private function preview(#[SensitiveParameter] VerifiedDahuaJpeg $jpeg): string
+    {
+        ['width' => $width, 'height' => $height] = $jpeg->info;
+        $scale = min(1, 320 / max($width, $height));
+        $w = max(1, (int) round($width * $scale));
+        $h = max(1, (int) round($height * $scale));
+        $validator = new CameraEventImageValidator;
+        $image = $validator->decode($jpeg->bytes, $width, $height, $w * $h);
+        $thumb = imagescale($image, $w, $h);
+        unset($image);
+        ob_start();
+        try {
+            if (! $thumb || ! imagejpeg($thumb, null, 80)) {
+                throw new UnexpectedValueException('snapshot_preview');
+            }
+            $bytes = (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+        $validator->validate($bytes, output: true);
+
+        return $bytes;
     }
 
     public function getChannelRules(int $channel): ChannelRules

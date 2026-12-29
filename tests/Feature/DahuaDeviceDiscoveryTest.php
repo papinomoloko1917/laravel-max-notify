@@ -72,8 +72,8 @@ it('reads only the selected CGI resources and joins sparse camera states by hard
 
 it('recognizes the direct IPC and checks only physical channel one without a recorder state claim', function () {
     $jpeg = syntheticEventJpeg(320, 180);
-    Http::fakeSequence()->push('type=DH-IPC-HDW3449HP-AS-PV-0280B-S3')
-        ->push('version=3.140.0000000.39.R,build:2025-07-18')->push('version=3.71')
+    $ipc = require __DIR__ . '/../Fixtures/dahua-discovery-ipc.php';
+    Http::fakeSequence()->push($ipc['model'])->push($ipc['firmware'])->push($ipc['cgi'])
         ->push($jpeg, 200, ['Content-Type' => 'image/jpeg']);
     $d = $this->discovery;
     expect($d->getDeviceInfo()->type)->toBe('IPC')
@@ -209,3 +209,95 @@ it('does not choose a hardware profile when model and device class disagree', fu
         ->and($d->getChannelSnapshot(1)->status)->toBe(Status::Invalid);
     Http::assertSentCount(2);
 });
+
+it('isolates malformed and duplicate slots without relabelling a valid physical input', function () {
+    Http::fakeSequence()->push($this->nvr['model'])->push($this->nvr['class'])->push('', 401, DISCOVERY_CHALLENGE)
+        ->push(['states' => [
+            ['channel' => 6, 'connectionState' => 'Connected'],
+            ['channel' => 6, 'connectionState' => 'Disable'],
+            ['channel' => '7', 'connectionState' => 'Connected'],
+            ['channel' => 8, 'connectionState' => 'unexpected-private-field'],
+            ['channel' => 9, 'connectionState' => 'Disable'],
+            ['channel' => 12, 'connectionState' => 'Connected'],
+        ]])->pushStatus(404);
+    $d = $this->discovery;
+    $channels = $d->getChannels();
+    expect($channels->connections)->toBe(Status::Invalid)
+        ->and(array_keys($channels->items))->toBe([7, 9, 10, 13])
+        ->and($d->getChannelStatus(13)->connection)->toBe('Connected')
+        ->and($d->getChannelStatus(7)->connection)->toBeNull()
+        ->and($d->getChannelStatus(9)->status)->toBe(Status::Unknown)
+        ->and(json_encode($channels))->not->toContain('unexpected-private-field')
+        ->and($d->getChannelStatus(10)->message())->toBe('Камера отключена.')
+        ->and($d->getChannelSnapshot(7)->status)->toBe(Status::Invalid)
+        ->and($d->getChannelSnapshot(10)->status)->toBe(Status::SnapshotUnavailable);
+    Http::assertSentCount(5);
+});
+
+it('does not interpret a numeric JSON object as a list of camera states', function () {
+    Http::fakeSequence()->push($this->nvr['model'])->push($this->nvr['class'])->push('', 401, DISCOVERY_CHALLENGE)
+        ->push('{"states":{"0":{"channel":6,"connectionState":"Connected"}}}')->push('');
+    $channels = $this->discovery->getChannels();
+    expect($channels->connections)->toBe(Status::Invalid)->and($channels->items)->toBeEmpty();
+});
+
+it('previews only a verified IPC image from the same request without exposing the original COM payload', function () {
+    $ipc = require __DIR__ . '/../Fixtures/dahua-discovery-ipc.php';
+    $headers = ['Content-Type' => 'image/jpeg'];
+    $jpeg = syntheticIpcGap();
+    Http::fakeSequence()->push($ipc['model'])->push($jpeg, 200, $headers)
+        ->push(substr_replace($jpeg, 'X', 4400, 1), 200, $headers)->pushStatus(404);
+    $images = [];
+    $preview = function (string $image) use (&$images): void {
+        $images[] = $image;
+    };
+    $d = $this->discovery;
+    $result = $d->getChannelSnapshot($ipc['snapshot']['channel'], $preview);
+    expect([$result->width, $result->height])->toBe([$ipc['snapshot']['width'], $ipc['snapshot']['height']])
+        ->and($result->correction)->toBe(DahuaJpegNormalizer::COM_PADDING)
+        ->and($result->originalSha256)->toBe(hash('sha256', $jpeg))
+        ->and($d->getChannelSnapshot(1, $preview)->status)->toBe(Status::Invalid)
+        ->and($d->getChannelSnapshot(1, $preview)->status)->toBe(Status::SnapshotUnavailable)
+        ->and($images)->toHaveCount(1)
+        ->and($images[0])->not->toContain('Synthetic')
+        ->and(array_slice(getimagesizefromstring($images[0]), 0, 2))->toBe([320, 181])
+        ->and(json_encode($result, JSON_THROW_ON_ERROR))->not->toContain('fixture-secret', 'Synthetic', 'base64');
+    Http::assertSentCount(4);
+})->group('cgi-archive');
+
+it('distinguishes no advertised IVS from an unreadable event list', function () {
+    Http::fakeSequence()->push("events[0]=VideoMotion\nevents[1]=AlarmLocal")->push('');
+    $supported = $this->discovery->getAnalyticsCapabilities();
+    expect($supported->status)->toBe(Status::Ok)
+        ->and($supported->eventCodes)->toBeEmpty()
+        ->and($this->discovery->getAnalyticsCapabilities()->status)->toBe(Status::Unknown);
+});
+
+it('reconstructs the measured 32-slot NVR without treating titles as evidence of connectivity', function () {
+    // Measured states from Phase 7.3. All names and pixels are synthetic.
+    $states = $titles = [];
+    foreach (range(0, 31) as $index) {
+        $states[] = ['channel' => $index, 'connectionState' => match (true) {
+            $index >= 16 => 'Empty',
+            in_array($index, [8, 15], true) => 'Unconnect',
+            default => 'Connected',
+        }];
+        $titles[] = "table.ChannelTitle[{$index}].Name=Камера " . ($index + 1);
+    }
+    Http::fakeSequence()->push($this->nvr['model'])->push($this->nvr['class'])->push('', 401, DISCOVERY_CHALLENGE)
+        ->push(['states' => array_reverse($states)])->push(implode("\r\n", $titles))
+        ->push(syntheticEventJpeg(1920, 1080), 200, ['Content-Type' => 'image/jpeg']);
+
+    $d = $this->discovery;
+    $channels = $d->getChannels()->items;
+    expect(array_keys($channels))->toBe(range(1, 32))
+        ->and(array_count_values(array_column($channels, 'connection')))->toBe(['Connected' => 14, 'Unconnect' => 2, 'Empty' => 16])
+        ->and($channels[7]->title)->toBe('Камера 7')
+        ->and($channels[13]->connection)->toBe('Connected')
+        ->and($channels[32]->title)->toBe('Камера 32')
+        ->and($d->getChannelSnapshot(32)->status)->toBe(Status::SnapshotUnavailable);
+    $snapshot = $d->getChannelSnapshot(13);
+    expect([$snapshot->width, $snapshot->height, $snapshot->correction])->toBe([1920, 1080, null]);
+    Http::assertSent(fn (Request $request) => str_ends_with($request->url(), 'snapshot.cgi?channel=13'));
+    Http::assertSentCount(6);
+})->group('cgi-archive');
