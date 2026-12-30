@@ -23,11 +23,13 @@ use Filament\Tables\Table;
 
 class ClientResource extends Resource
 {
+    protected static ?int $navigationSort = 30;
+
     protected static ?string $model = Client::class;
 
-    protected static ?string $modelLabel = 'клиент';
+    protected static ?string $modelLabel = 'получатель';
 
-    protected static ?string $pluralModelLabel = 'клиенты';
+    protected static ?string $pluralModelLabel = 'получатели';
 
     protected static ?string $recordTitleAttribute = 'name';
 

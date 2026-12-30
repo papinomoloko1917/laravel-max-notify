@@ -61,10 +61,9 @@ class ProcessCameraEventTest extends TestCase
     public function test_inactive_camera_does_not_make_http_requests(): void
     {
         $camera = Camera::factory()->create(['is_active' => false]);
-        $cameraEvent = CameraEvent::factory()->for($camera)->create();
         $client = Client::factory()->create();
-
         $camera->clients()->attach($client);
+        $cameraEvent = CameraEvent::factory()->for($camera)->create();
 
         $this->storeSnapshot((int) $cameraEvent->id);
 
@@ -120,17 +119,17 @@ class ProcessCameraEventTest extends TestCase
             'snapshot_username' => 'camera-user',
             'snapshot_password' => 'camera-password',
         ]);
+        $firstClient = Client::factory()->create(['max_chat_id' => 12345]);
+        $secondClient = Client::factory()->create(['max_chat_id' => 67890]);
+
+        $camera->clients()->attach([$firstClient->id, $secondClient->id]);
+
         $cameraEvent = CameraEvent::factory()->for($camera)->create([
             'camera_name' => $camera->name,
             'rule' => 'VehicleDetection',
             'rule_title' => 'Обнаружен транспорт',
             'created_at' => CarbonImmutable::parse('2026-10-12 19:37:42', 'Europe/Moscow'),
         ]);
-        $firstClient = Client::factory()->create(['max_chat_id' => 12345]);
-        $secondClient = Client::factory()->create(['max_chat_id' => 67890]);
-
-        $camera->clients()->attach([$firstClient->id, $secondClient->id]);
-
         config([
             'services.max.base_url' => 'https://platform-api2.max.ru',
             'services.max.token' => 'test-token',
@@ -222,10 +221,9 @@ class ProcessCameraEventTest extends TestCase
     public function test_snapshot_is_deleted_when_max_delivery_fails(): void
     {
         $camera = Camera::factory()->create(['is_active' => true]);
-        $cameraEvent = CameraEvent::factory()->for($camera)->create();
         $client = Client::factory()->create();
-
         $camera->clients()->attach($client);
+        $cameraEvent = CameraEvent::factory()->for($camera)->create();
         $this->storeSnapshot((int) $cameraEvent->id);
 
         config([

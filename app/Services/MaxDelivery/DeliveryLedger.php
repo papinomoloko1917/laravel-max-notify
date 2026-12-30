@@ -21,6 +21,7 @@ final class DeliveryLedger
     public static function snapshot(CameraEvent $event): void
     {
         $targets = DB::table('camera_client as cc')->join('clients as c', 'c.id', '=', 'cc.client_id')
+            ->where('cc.after_event_id', '<', $event->id)
             ->where('cc.camera_id', $event->camera_id)->where('c.is_active', true)
             ->selectRaw('?::bigint as camera_event_id, cc.client_id, cc.id, c.max_chat_id, c.delivery_version, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP', [$event->id]);
         $count = DB::table('max_deliveries')->insertUsing(['camera_event_id', 'client_id', 'binding_id', 'chat_id', 'client_version', 'created_at', 'updated_at'], $targets);

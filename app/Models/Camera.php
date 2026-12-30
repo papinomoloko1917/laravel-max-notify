@@ -63,7 +63,7 @@ class Camera extends Model
     /** @return BelongsToMany<Client, $this> */
     public function clients(): BelongsToMany
     {
-        return $this->belongsToMany(Client::class)->withTimestamps();
+        return $this->belongsToMany(Client::class)->withPivot('id')->withTimestamps();
     }
 
     /** @return HasMany<CameraEvent, $this> */

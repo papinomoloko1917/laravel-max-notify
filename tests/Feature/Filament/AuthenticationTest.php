@@ -93,7 +93,7 @@ test('old administration bookmarks only redirect to the corresponding panel page
             ->assertSee('fi-panel-admin', false)
             ->assertSee('data:image/svg+xml;base64,', false)
             ->assertDontSee('ui-avatars.com', false)
-            ->assertSee('Настройки MAX')
+            ->assertSee('Настройки')->assertSee(route('max-bot.edit'))
             ->assertSee('/admin/dahua-devices')
             ->assertDontSee('href="' . url('/cameras') . '"', false);
     }

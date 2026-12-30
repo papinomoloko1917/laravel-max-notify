@@ -77,4 +77,22 @@
 .dh-single .dh-primary {margin-top:12px}
 .dh-links {width:100%;justify-content:space-between}
 }
+
+.dh-people {max-width:560px}
+.dh-people .dh-bar {margin:20px 0 8px}
+.dh-people label {margin-top:14px}
+.dh-people .dh-option {display:flex;align-items:center;gap:14px;margin:0;padding:13px 10px;cursor:pointer;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.dh-contacts {max-height:30vh;overflow:auto}
+.dh-option:hover {background:var(--soft)}
+.dh .dh-option input {width:19px;height:19px;flex-shrink:0;accent-color:var(--accent);margin:0;padding:0}
+.dh-people dialog {margin:auto;color:inherit;width:min(460px,94vw)}
+.dh-people dialog::backdrop {background:#08090b80}
+.dh-people h2 {font-size:21px;font-weight:600}
+.dh-extra {display:block;text-align:left;color:var(--sub);margin-top:22px}
+.dh-people details {margin-top:14px}
+.dh-people .dh-later {margin-inline:auto}
+.dh-choice a {display:flex;align-items:center;gap:12px;padding:16px 0;border-bottom:1px solid var(--line);font-size:16px}
+.dh-choice a:hover {color:var(--accent)}
+.dh-choice p {margin-top:24px}
+.dh-success {overflow-wrap:anywhere}
 </style>

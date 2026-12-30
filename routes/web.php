@@ -32,6 +32,7 @@ Route::middleware([...$admin->getMiddleware(), ...$admin->getAuthMiddleware()])-
     Route::prefix($admin->getPath())->group(function () {
         Route::prefix('connect-device')->name('dahua.setup.')->controller(DahuaSetupController::class)->group(function () {
             Route::post('discover', 'discover')->middleware('throttle:10,1')->name('discover');
+            Route::post('recipient', 'recipient')->middleware('throttle:30,1')->name('recipient');
             Route::post('preview', 'preview')->name('preview');
             Route::post('save', 'save')->name('save');
             Route::post('cancel', 'cancel')->name('cancel');

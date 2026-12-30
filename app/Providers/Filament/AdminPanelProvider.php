@@ -45,11 +45,11 @@ class AdminPanelProvider extends PanelProvider
             ->resources([DahuaDeviceResource::class, CameraResource::class, ClientResource::class])
             ->pages([Dashboard::class, Subscriptions::class, ConnectDevice::class])
             ->navigationItems([
-                NavigationItem::make('Журнал событий')
+                NavigationItem::make('События')->sort(40)
                     ->icon(Heroicon::OutlinedClipboardDocumentList)
                     ->activeWhen(fn (): bool => original_request()->routeIs('events.index'))
                     ->url(fn (): string => route('events.index')),
-                NavigationItem::make('Настройки MAX')
+                NavigationItem::make('Настройки')->sort(50)
                     ->icon(Heroicon::OutlinedChatBubbleLeftRight)
                     ->activeWhen(fn (): bool => original_request()->routeIs('max-bot.edit'))
                     ->url(fn (): string => route('max-bot.edit')),

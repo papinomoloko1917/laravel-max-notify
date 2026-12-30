@@ -20,7 +20,7 @@ test('authenticated users can visit the dashboard', function () {
 
     $response = $this->get('/admin');
     $response->assertOk();
-    $response->assertSee('Обзор');
+    $response->assertSee('Главная');
     $response->assertSee('Открыть журнал');
 });
 
@@ -76,7 +76,7 @@ test('dashboard shows current operational counts', function () {
 
     $this->actingAs(User::factory()->create())->get('/admin')
         ->assertOk()
-        ->assertSeeInOrder(['Камеры', '3', 'Активные · 2', 'Клиенты MAX', '2', 'События', '10', 'Обработано · 3 · Пропущено · 2'])
+        ->assertSeeInOrder(['Камеры', '3', 'Активные · 2', 'Получатели', '2', 'События', '10', 'Обработано · 3 · Пропущено · 2'])
         ->assertSeeInOrder(['Ожидают обработки', '1', 'Задания в очереди · 2', 'Ошибки обработки', '4', 'Неудачные задания · 1'])
         ->assertDontSee('sensitive queued payload')
         ->assertDontSee('sensitive failed payload')

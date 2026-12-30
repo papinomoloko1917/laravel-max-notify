@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Camera;
+use App\Models\Client;
 use App\Models\DahuaDevice;
 use App\Models\User;
 use App\Services\DahuaConfiguration;
@@ -33,7 +34,7 @@ function wizardNvr(): ResponseSequence
 it('keeps the setup page and preview actions inside the authenticated panel', function () {
     Http::fake();
     $this->get('/admin/connect-device')->assertRedirect(route('login'));
-    foreach (['discover', 'preview', 'cancel', 'save'] as $action) {
+    foreach (['discover', 'preview', 'cancel', 'save', 'recipient'] as $action) {
         $this->postJson(route('dahua.setup.' . $action))->assertUnauthorized();
     }
     $this->actingAs($this->admin)->get('/admin/connect-device')->assertOk()->assertSee('Подключим ваше устройство');
@@ -166,4 +167,23 @@ it('rejects a draft after changing sessions even for the same operator', functio
     $this->withCookie(config('session.cookie'), Str::random(40));
     $this->postJson(route('dahua.setup.preview'), compact('draft') + ['channel' => 7])->assertGone();
     Http::assertSentCount(9);
+});
+
+it('assigns recipients per camera with a common time window and validates active clients before saving', function () {
+    wizardNvr();
+    $draft = $this->actingAs($this->admin)->postJson(route('dahua.setup.discover'), $this->input)->assertOk()->json('draft');
+    $first = $this->postJson(route('dahua.setup.recipient'), compact('draft') + ['name' => 'Анна', 'max_chat_id' => '-10000'])->assertCreated()->assertJsonMissingPath('max_chat_id')->json('id');
+    $this->postJson(route('dahua.setup.recipient'), compact('draft') + ['name' => 'Дубль', 'max_chat_id' => '-10000'])->assertConflict();
+    $other = Client::factory()->create(['is_active' => false]);
+    $data = compact('draft') + ['name' => 'Дом', 'notify_from' => '20:00', 'notify_until' => '08:00', 'cameras' => [
+        ['number' => 7, 'name' => 'Окно', 'clients' => [$first, $other->id]],
+        ['number' => 13, 'name' => 'Вход', 'clients' => [$first]],
+    ]];
+    $this->postJson(route('dahua.setup.save'), $data)->assertUnprocessable();
+    $this->assertDatabaseCount('dahua_devices', 0);
+    $other->update(['is_active' => true]);
+    $this->postJson(route('dahua.setup.save'), array_replace($data, ['notify_from' => '08:00']))->assertUnprocessable();
+    $this->postJson(route('dahua.setup.save'), $data)->assertOk()->assertJsonPath('recipientCount', 2);
+    $this->assertDatabaseCount('camera_client', 3);
+    expect(Camera::where('notify_from', '20:00')->where('notify_until', '08:00')->where('is_active', false)->count())->toBe(2);
 });

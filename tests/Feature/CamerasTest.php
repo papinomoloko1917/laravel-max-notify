@@ -447,6 +447,7 @@ class CamerasTest extends TestCase
 
     public function test_camera_can_be_deleted(): void
     {
+        $this->actingAs(User::factory()->create());
         $camera1 = Camera::factory()->create([
             'name' => 'Тестовая камера №1',
             'is_active' => true,

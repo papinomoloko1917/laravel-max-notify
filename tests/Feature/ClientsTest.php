@@ -40,7 +40,7 @@ class ClientsTest extends TestCase
 
         $response->assertOk();
 
-        $response->assertSee('Добавить клиента');
+        $response->assertSee('Добавить получателя');
     }
 
     public function test_authenticated_user_sees_clients_ordered_with_chat_ids_and_camera_counts(): void

@@ -1,6 +1,19 @@
 <x-filament-panels::page>
     <script src="{{ asset('js/dahua-connect.js') }}"></script>
     @include('filament.connect-style')
+    @php
+        $recorders = request()->boolean('choose') ? \App\Models\DahuaDevice::where('device_type','nvr')->orderBy('name')->get(['id','name']) : collect();
+    @endphp
+    @if($recorders->isNotEmpty())
+        <section class="dh"><div class="dh-box dh-choice">
+            <h1>Добавить камеру</h1>
+            <a class="dh-link" href="{{ \App\Filament\Pages\ConnectDevice::getUrl() }}"><x-heroicon-o-plus-circle /> Подключить новое устройство</a>
+            <p class="dh-muted">Добавить камеры существующего регистратора</p>
+            @foreach($recorders as $device)
+                <a href="{{ \App\Filament\Pages\ConnectDevice::getUrl(['device'=>$device->id]) }}"><x-heroicon-o-server /> {{ $device->name }}</a>
+            @endforeach
+        </div></section>
+    @else
     <div wire:ignore class="dh" x-data="dahuaConnect({{ request()->integer('device') ?: 'null' }}, '/admin/connect-device', '{{ \App\Filament\Resources\DahuaDevices\DahuaDeviceResource::getUrl() }}')" x-cloak>
         <section class="dh-box dh-connect" x-show="step === 1">
             <div class="dh-mark"><x-heroicon-o-video-camera /></div>
@@ -87,20 +100,24 @@
                 <p class="dh-err" role="alert" x-show="error" x-text="error"></p>
                 <div>
                     <button x-show="!device && !single && !selected.length" :disabled="busy" class="dh-link" x-on:click="save(true)">Сохранить только устройство</button>
-                    <button class="dh-primary" :disabled="busy || !selected.length" x-on:click="save()">
+                    <button class="dh-primary" :disabled="busy || !selected.length" x-on:click="next()">
                         <x-filament::loading-indicator x-show="busy" />
-                        <span x-text="busy ? 'Сохраняем…' : button"></span>
+                        <span x-text="busy ? 'Сохраняем…' : 'Продолжить'"></span>
                     </button>
                 </div>
             </footer>
         </section>
 
-        <section x-show="step === 3" class="dh-box dh-success">
+        @include('filament.connect-recipients')
+        <section x-show="step === 4"  class="dh-box dh-success">
             <div class="dh-mark"><x-heroicon-o-check /></div>
             <h1>Устройство подключено</h1>
+            <p x-text="name"></p>
+            <p x-show="created.length" class="dh-muted" x-text="'Получателей — ' + totalPeople"></p>
             <p class="dh-total" x-text="created.length ? count(created.length, ['камера добавлена','камеры добавлены','камер добавлено']) : 'Камеры можно добавить позже.'"></p>
-            <p class="dh-muted" x-show="created.length">Наблюдение и уведомления пока выключены.</p>
-            <button x-show="created.length && !chooser" class="dh-primary" x-on:click="created.length > 1 ? chooser = true : location.assign(recipient)">Настроить уведомления</button>
+            <p class="dh-muted" x-show="created.length"><span x-text="created.length === 1 ? 'Камера добавлена. Осталось настроить события.' : 'Камеры добавлены. Осталось настроить события.'"></span>
+                <span x-show="!totalPeople">Получателей можно выбрать позже.</span></p>
+            <button x-show="created.length && !chooser" class="dh-primary" x-on:click="created.length > 1 ? chooser = true : location.assign(recipient)">Настроить события</button>
             <div x-show="chooser">
                 <label>С какой камеры начать?
                     <select x-model="recipient"><template x-for="camera in created" :key="camera.url"><option :value="camera.url" x-text="camera.name"></option></template></select>
@@ -110,4 +127,5 @@
             <a :class="created.length ? 'dh-later' : 'dh-primary'" :href="devices" x-text="created.length ? 'Сделать это позже' : 'К устройствам'"></a>
         </section>
     </div>
+    @endif
 </x-filament-panels::page>

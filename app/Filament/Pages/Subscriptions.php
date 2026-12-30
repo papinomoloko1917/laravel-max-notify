@@ -13,6 +13,8 @@ use Livewire\Attributes\Url;
 
 class Subscriptions extends Page
 {
+    protected static string|\UnitEnum|null $navigationGroup = 'Дополнительно';
+
     protected static ?string $title = 'Подписки Dahua';
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-signal';

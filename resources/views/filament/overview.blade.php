@@ -57,7 +57,7 @@ $problem=$alerts||$issues||$components['Очередь БД'][0]==='disabled'||c
 <div class="box tiles">
 @foreach([
 ['Камеры',$total,"Активные · $active",\App\Filament\Resources\Cameras\CameraResource::getUrl()],
-['Клиенты MAX',$clients,'Активные получатели',\App\Filament\Resources\Clients\ClientResource::getUrl()],
+['Получатели',$clients,'Активные получатели',\App\Filament\Resources\Clients\ClientResource::getUrl()],
 ['События',$events->total,"Обработано · $events->completed · Пропущено · $events->skipped",$journal],
 ['События сегодня',$events->today,"За 24 часа · $events->recent",'#history'],
 ['Ожидают обработки',$events->pending,"Задания в очереди · $jobs",$journal.'?status=pending'],

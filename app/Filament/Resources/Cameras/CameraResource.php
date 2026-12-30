@@ -25,11 +25,15 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 
 class CameraResource extends Resource
 {
+    protected static ?int $navigationSort = 20;
+
     protected static ?string $model = Camera::class;
 
     protected static ?string $modelLabel = 'камера';
@@ -86,7 +90,7 @@ class CameraResource extends Resource
                         ->visible(fn (?Camera $record, Get $get): bool => $record !== null && blank($get('dahua_device_id')))
                         ->columnSpanFull(),
                 ]),
-            Section::make('Basic Auth для webhook')
+            Section::make('Дополнительно · данные webhook')->collapsed()
                 ->columns(2)
                 ->schema([
                     TextInput::make('webhook_username')
@@ -142,19 +146,32 @@ class CameraResource extends Resource
 
     public static function table(Table $table): Table
     {
-        return $table
+        return self::listing($table, false);
+    }
+
+    public static function listing(Table $table, bool $device): Table
+    {
+        return $table->paginationPageOptions([10, 25, 50, 100])->defaultPaginationPageOption(10)
             ->defaultSort('name')
             ->columns([
                 TextColumn::make('name')->label('Название')->searchable()->sortable(),
-                TextColumn::make('dahuaDevice.name')->label('Устройство')->placeholder('Legacy-конфигурация'),
-                TextColumn::make('dahuaDevice.device_type')->label('Тип устройства')
+                TextColumn::make('dahuaDevice.name')->hidden($device)->label('Устройство')->placeholder('Legacy-конфигурация'),
+                TextColumn::make('dahuaDevice.device_type')->hidden($device)->toggleable(isToggledHiddenByDefault: true)->label('Тип устройства')
                     ->formatStateUsing(fn (string $state): string => DahuaDevice::TYPES[$state]),
                 TextColumn::make('channel')->label('Канал'),
                 IconColumn::make('is_active')->label('Активна')->boolean(),
                 TextColumn::make('clients_count')->label('Получатели')->counts('clients'),
             ])
-            ->filters([TernaryFilter::make('is_active')->label('Активна')])
-            ->recordActions([ViewAction::make(), EditAction::make()]);
+            ->filters([
+                SelectFilter::make('dahua_device_id')->label('Устройство')->relationship('dahuaDevice', 'name')->hidden($device),
+                TernaryFilter::make('is_active')->label('Активна'),
+                TernaryFilter::make('recipients')->label('Есть получатели')->queries(true: fn ($query) => $query->has('clients'), false: fn ($query) => $query->doesntHave('clients')),
+                Filter::make('incomplete')->label('Уведомления не настроены')->query(fn ($query) => $query->where(fn ($q) => $q->where('cameras.is_active', false)
+                    ->orWhereDoesntHave('clients', fn ($c) => $c->where('clients.is_active', true))
+                    ->orWhereDoesntHave('eventSources', fn ($s) => $s->where('mode', 'active')->where('is_active', true)))),
+            ])
+            ->toolbarActions(CameraActions::bulk())
+            ->recordActions([ViewAction::make()->url(fn (Camera $record) => self::getUrl('view', ['record' => $record])), EditAction::make()->url(fn (Camera $record) => self::getUrl('edit', ['record' => $record])), CameraActions::remove()]);
     }
 
     public static function getRelations(): array

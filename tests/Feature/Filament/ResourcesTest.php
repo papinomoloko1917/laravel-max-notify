@@ -28,8 +28,8 @@ test('the dashboard shows Russian labels, existing sections and only the five la
 
     $this->get('/admin')
         ->assertOk()
-        ->assertSee('Обзор')
-        ->assertSee('Клиенты MAX')
+        ->assertSee('Главная')
+        ->assertSee('Получатели')
         ->assertSee('События сегодня')
         ->assertSee(route('max-bot.edit'))
         ->assertSee(route('events.index'))

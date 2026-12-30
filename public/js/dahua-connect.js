@@ -2,7 +2,8 @@ window.dahuaConnect = function (device, endpoint, devices) {
     return {
         device, devices, step: 1, busy: false, error: '', existing: '', visible: false,
         draft: '', name: '', cards: [], single: false, expanded: false, created: [], recipient: '',
-        loadingId: '', config: '', chooser: false,
+        people: [], shared: [], search: '', individual: false, current: 0, totalPeople: 0,
+        from:'', until:'', modalError:'', loadingId: '', config: '', chooser: false,
         init() {
             if (device) this.connect()
         },
@@ -53,11 +54,17 @@ window.dahuaConnect = function (device, endpoint, devices) {
                 const same = key === this.config
                 this.config = key
                 this.draft = result.draft
+                this.people = result.recipients
+                if (!same) {
+                    this.shared = []
+                    this.individual = false
+                    this.from = this.until = this.search = ''
+                }
                 this.single = result.single
                 if (!same || this.device) this.name = result.name
                 this.cards = result.cards.map(c => {
                     const previous = same && this.cards.find(old => old.number === c.number)
-                    return {...c, title:previous ? previous.title : c.title, selected: c.selectable && (this.single || !!previous?.selected), photo:'', failed:false}
+                    return {...c, clients:previous?.clients, title:previous ? previous.title : c.title, selected: c.selectable && (this.single || !!previous?.selected), photo:'', failed:false}
                 })
                 this.expanded = !this.connected
                 this.step = 2
@@ -104,18 +111,64 @@ window.dahuaConnect = function (device, endpoint, devices) {
             if (id) await this.post('cancel', {draft:id}).catch(() => {})
             if (this.device) location.assign(this.devices)
         },
-        async save(onlyDevice = false) {
+        next() {
+            if (!this.name.trim() || this.selected.some(c => !c.title.trim())) {
+                this.error = 'Заполните названия выбранных камер и устройства.'
+                return
+            }
+            this.error = this.search = ''
+            this.current = this.selected[0].number
+            if (this.selected.length === 1 && this.individual) {
+                this.shared = this.selected[0].clients || this.shared
+                this.individual = false
+            }
+            if (this.individual) this.selected.forEach(c => c.clients ??= [...this.shared])
+            this.step = 3
+            window.scrollTo(0,0)
+        },
+        get matches() { return this.people.filter(person => person.name.toLowerCase().includes(this.search.trim().toLowerCase())) },
+        get focused() { return this.selected.find(c => c.number === this.current) },
+        get chosen() { return this.individual ? this.focused?.clients || [] : this.shared },
+        pick(ids) {
+            if (this.individual) this.focused.clients = ids
+            else this.shared = ids
+        },
+        togglePerson(id) {
+            this.pick(this.chosen.includes(id) ? this.chosen.filter(i => i !== id) : [...this.chosen,id])
+        },
+        customize() {
+            this.individual = !this.individual
+            if (this.individual) this.selected.forEach(c => c.clients = [...this.shared])
+        },
+        async createPerson(event) {
+            if (this.busy) return
+            this.busy = true
+            const form = event.target
+            try {
+                const person = await this.request('recipient', {draft:this.draft, ...Object.fromEntries(new FormData(form))})
+                this.people.unshift(person)
+                this.search = ''
+                form.reset()
+                this.$refs.modal.close()
+            } catch(e) { this.modalError = e.message }
+            finally { this.busy = false }
+        },
+        async save(onlyDevice = false, skip = false) {
             if (this.busy || !this.draft) return
             this.busy = true
             this.error = ''
             try {
-                const cameras = onlyDevice ? [] : this.selected.map(c => ({number:c.number, name:c.title.trim()}))
+                const cameras = onlyDevice ? [] : this.selected.map(c => ({number:c.number, name:c.title.trim(), clients:skip ? [] : this.individual ? c.clients : this.shared}))
                 if (!this.name.trim() || cameras.some(c => !c.name)) throw Error('Заполните названия выбранных камер и устройства.')
-                const result = await this.request('save', {draft:this.draft, name:this.single ? cameras[0].name : this.name.trim(), cameras})
+                if (!onlyDevice && (this.from || this.until) && (!this.from || !this.until || this.from === this.until)) throw Error('Укажите разное время начала и окончания.')
+                const result = await this.request('save', {draft:this.draft, name:this.single ? cameras[0].name : this.name.trim(), cameras,
+                    notify_from:onlyDevice ? null : this.from || null, notify_until:onlyDevice ? null : this.until || null})
+                this.name = result.deviceName
+                this.totalPeople = result.recipientCount
                 this.release()
                 this.created = result.created
                 this.recipient = result.created[0]?.url
-                this.step = 3
+                this.step = 4
                 window.scrollTo(0,0)
             } catch(e) { this.fail(e) }
             finally { this.busy = false }

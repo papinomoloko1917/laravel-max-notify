@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Filament\Pages\ConnectDevice;
 use App\Filament\Resources\Cameras\CameraResource;
 use App\Models\Camera;
+use App\Models\Client;
 use App\Models\DahuaDevice;
 use App\Services\DahuaConfiguration;
 use App\Services\DahuaDiscovery\ConnectionDraft;
@@ -12,6 +13,7 @@ use App\Services\DahuaDiscovery\DahuaDeviceDiscovery;
 use App\Services\DahuaDiscovery\DiscoveryStatus;
 use App\Services\DahuaNetworkPolicy;
 use App\Services\DahuaOrigin;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -94,12 +96,29 @@ final class DahuaSetupController
             $device ? ConnectionDraft::revision($device) : null, ConnectionDraft::expiresAt());
 
         return response()->json([
+            'recipients' => Client::where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'draft' => $draft->store(), 'cards' => $cards,
             'name' => $device->name ?? match ($info->type) {
                 'IPC' => 'Камера Dahua', 'NVR' => 'Регистратор Dahua', default => 'Устройство Dahua',
             },
             'single' => $info->type === 'IPC' && $info->model === 'DH-IPC-HDW3449HP-AS-PV-0280B-S3' && array_keys($slots) === [1],
         ], 200, ['Cache-Control' => 'private, no-store']);
+    }
+
+    public function recipient(Request $request): JsonResponse
+    {
+        abort_unless($request->expectsJson(), 400);
+        ConnectionDraft::read($request->validate(['draft' => 'required|string|size:48'])['draft']);
+        $data = $request->validate(['name' => 'required|string|max:255', 'max_chat_id' => 'required|integer'], [
+            'name.required' => 'Укажите имя получателя.', 'max_chat_id.integer' => 'Укажите целое число в поле ID чата MAX.',
+        ]);
+        try {
+            $client = DB::transaction(fn () => Client::create($data + ['is_active' => true]));
+        } catch (UniqueConstraintViolationException) {
+            abort(409, 'Этот чат уже есть в списке получателей. Проверьте, включены ли уведомления для него.');
+        }
+
+        return response()->json($client->only(['id', 'name']), 201);
     }
 
     public function preview(Request $request): Response
@@ -143,7 +162,10 @@ final class DahuaSetupController
     {
         $data = $request->validate([
             'draft' => 'required|string|size:48', 'name' => 'required|string|max:255',
-            'cameras' => 'present|array|list|max:1024', 'cameras.*' => 'array:number,name',
+            'cameras' => 'present|array|list|max:1024', 'cameras.*' => 'array:number,name,clients',
+            'cameras.*.clients' => 'sometimes|array|list', 'cameras.*.clients.*' => 'required|integer|min:1',
+            'notify_from' => 'nullable|required_with:notify_until|date_format:H:i|different:notify_until',
+            'notify_until' => 'nullable|required_with:notify_from|date_format:H:i',
             'cameras.*.number' => 'required|integer|min:1|distinct', 'cameras.*.name' => 'required|string|max:255',
         ]);
         $lock = Cache::lock('dahua:save:' . hash('sha256', $data['draft']), 60);
@@ -155,7 +177,7 @@ final class DahuaSetupController
         }
     }
 
-    /** @param array{draft:string,name:string,cameras:list<array{number:int,name:string}>} $data */
+    /** @param array{draft:string,name:string,notify_from?:?string,notify_until?:?string,cameras:list<array{number:int,name:string,clients?:list<int>}>} $data */
     private function persist(array $data, DahuaConfiguration $configuration): JsonResponse
     {
         $draft = ConnectionDraft::read($data['draft']);
@@ -168,28 +190,34 @@ final class DahuaSetupController
             abort_unless(isset($draft->channels[$camera['number']]), 422, 'Проверьте выбранные камеры.');
         }
 
+        $recipients = collect($data['cameras'])->pluck('clients')->flatten()->filter()->unique();
         try {
-            $created = DB::transaction(function () use ($data, $draft, $configuration): array {
+            [$created,$name] = DB::transaction(function () use ($data, $draft, $configuration, $recipients): array {
+                $active = Client::whereKey($recipients->all())->where('is_active', true)->orderBy('id')->sharedLock()->pluck('id');
+                abort_if($recipients->diff($active)->isNotEmpty(), 422, 'Получатель удалён или отключён. Обновите список.');
                 $device = $draft->deviceId ? DahuaDevice::lockForUpdate()->find($draft->deviceId) : null;
                 $draft->checkDevice($device);
                 $device ??= $draft->createDevice($configuration, $data['name']);
                 $created = [];
                 foreach ($data['cameras'] as $camera) {
-                    $created[] = $configuration->saveCamera(new Camera, [
+                    $new = $configuration->saveCamera(new Camera, [
                         'name' => $camera['name'], 'channel' => $camera['number'],
                         'dahua_device_id' => $device->id, 'is_active' => false,
+                        'notify_from' => $data['notify_from'] ?? null, 'notify_until' => $data['notify_until'] ?? null,
                     ]);
+                    $new->clients()->attach(array_unique($camera['clients'] ?? []));
+                    $created[] = $new;
                 }
 
-                return $created;
+                return [$created, $device->name];
             });
         } catch (ValidationException) {
             abort(409, 'Устройство или камера уже добавлены. Обновите список камер.');
         }
         ConnectionDraft::forget($data['draft']);
 
-        return response()->json(['created' => array_map(fn (Camera $camera): array => [
-            'name' => $camera->name, 'url' => CameraResource::getUrl('edit', ['record' => $camera->id]),
+        return response()->json(['deviceName' => $name, 'recipientCount' => $recipients->count(), 'created' => array_map(fn (Camera $camera): array => [
+            'name' => $camera->name, 'url' => CameraResource::getUrl('view', ['record' => $camera->id]),
         ], $created)]);
     }
 }

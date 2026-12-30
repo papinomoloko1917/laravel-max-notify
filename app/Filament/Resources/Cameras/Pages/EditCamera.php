@@ -2,21 +2,24 @@
 
 namespace App\Filament\Resources\Cameras\Pages;
 
+use App\Filament\Resources\Cameras\CameraActions;
 use App\Filament\Resources\Cameras\CameraResource;
+use App\Filament\Resources\Cameras\ConfirmsCameras;
 use App\Models\Camera;
 use App\Services\DahuaConfiguration;
-use Filament\Actions\DeleteAction;
 use Filament\Actions\ViewAction;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Database\Eloquent\Model;
 
 class EditCamera extends EditRecord
 {
+    use ConfirmsCameras;
+
     protected static string $resource = CameraResource::class;
 
     protected function getHeaderActions(): array
     {
-        return [ViewAction::make(), DeleteAction::make()];
+        return [ViewAction::make(), CameraActions::remove(redirect: true)];
     }
 
     /** @param array<string, mixed> $data */

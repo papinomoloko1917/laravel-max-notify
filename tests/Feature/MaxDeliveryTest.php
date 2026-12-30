@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\CameraEvents\CameraEventIngestion;
 use App\Services\CameraEvents\Images\CameraEventImages;
 use App\Services\CameraEvents\IngestionResult;
+use App\Services\CameraOperations;
 use App\Services\MaxBotToken;
 use App\Services\MaxDelivery\DeliveryLedger;
 use App\Services\MaxDelivery\DeliveryReview;
@@ -398,4 +399,39 @@ test('same account token rotation between upload URL and file transfer defers th
     deliveryRun();
     expect($event->fresh()->status)->toBe('completed')->and($uploads)->toBe(2);
     Http::assertSentCount(4);
+});
+
+test('removing a camera fences queued work, retains the archive and never retries a possible send', function () {
+    $this->actingAs(User::factory()->create());
+    $event = deliveryFixture(4);
+    $camera = $event->camera;
+    $ids = [$camera->id];
+    $rows = $event->deliveries()->orderBy('id')->get();
+    $rows[1]->update(['status' => 'retry', 'next_attempt_at' => time() + 60]);
+    $rows[2]->update(['status' => 'sending']);
+    $rows[3]->update(['status' => 'unknown']);
+    $stored = $event->images()->pluck('sha256')->all();
+    app(CameraOperations::class)->apply('delete', $ids, CameraOperations::stamp($ids), [], true);
+    deliveryRun();
+    expect($event->refresh()->camera_id)->toBeNull()->and($event->images()->pluck('sha256')->all())->toBe($stored)
+        ->and($event->observations()->sole()->camera_event_source_id)->toBeNull()
+        ->and($event->deliveries()->orderBy('id')->pluck('status')->all())->toBe(['cancelled', 'cancelled', 'unknown', 'unknown'])
+        ->and($event->delivery_check_at)->toBeNull()->and(Client::count())->toBe(4);
+    Http::assertNothingSent();
+});
+
+test('deletion while a message is in flight leaves unknown and fences the next recipient', function () {
+    $this->actingAs(User::factory()->create());
+    $event = deliveryFixture(2);
+    $ids = [$event->camera_id];
+    deliveryFake(function () use ($ids) {
+        app(CameraOperations::class)->apply('delete', $ids, CameraOperations::stamp($ids), [], true);
+
+        return Http::response(['message' => ['body' => ['mid' => 'synthetic']]], 200);
+    });
+    $job = deliveryRun();
+    app()->call([$job, 'handle']);
+    expect($event->deliveries()->orderBy('id')->pluck('status')->all())->toBe(['unknown', 'cancelled']);
+    Http::assertSentCount(3);
+    $this->assertDatabaseCount('jobs', 0);
 });

@@ -26,7 +26,11 @@ use Filament\Tables\Table;
 
 class DahuaDeviceResource extends Resource
 {
+    protected static ?int $navigationSort = 10;
+
     protected static ?string $model = DahuaDevice::class;
+
+    protected static ?string $navigationLabel = 'Устройства';
 
     protected static ?string $modelLabel = 'устройство Dahua';
 
@@ -75,14 +79,13 @@ class DahuaDeviceResource extends Resource
     public static function infolist(Schema $schema): Schema
     {
         return $schema->columns(2)->components([
-            TextEntry::make('name')->label('Название'),
-            TextEntry::make('device_type')->label('Тип')->formatStateUsing(fn (string $state): string => DahuaDevice::TYPES[$state]),
-            TextEntry::make('model')->label('Модель')->placeholder('—'),
-            TextEntry::make('firmware_version')->label('Версия прошивки')->placeholder('—'),
-            TextEntry::make('snapshot_base_url')->label('Базовый URL устройства'),
-            TextEntry::make('snapshot_username')->label('Логин Digest')->placeholder('—'),
-            IconEntry::make('is_active')->label('Активно')->boolean(),
-            TextEntry::make('cameras.name')->label('Привязанные камеры')->listWithLineBreaks()->placeholder('—'),
+            Section::make('Сведения об устройстве')->collapsed()->columnSpanFull()->columns(2)->schema([
+                TextEntry::make('device_type')->label('Тип')->formatStateUsing(fn (string $state): string => DahuaDevice::TYPES[$state]),
+                IconEntry::make('is_active')->label('Активно')->boolean(),
+                TextEntry::make('model')->label('Модель')->placeholder('—'),
+                TextEntry::make('firmware_version')->label('Версия прошивки')->placeholder('—'),
+                TextEntry::make('snapshot_base_url')->label('Адрес'),
+            ]),
         ]);
     }
 
@@ -97,6 +100,11 @@ class DahuaDeviceResource extends Resource
             IconColumn::make('is_active')->label('Активно')->boolean(),
             TextColumn::make('cameras_count')->label('Камеры')->counts('cameras'),
         ])->recordActions([ViewAction::make(), EditAction::make()]);
+    }
+
+    public static function getRelations(): array
+    {
+        return [DeviceCameras::class];
     }
 
     public static function getPages(): array

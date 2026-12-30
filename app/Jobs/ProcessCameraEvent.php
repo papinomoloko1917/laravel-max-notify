@@ -51,10 +51,20 @@ class ProcessCameraEvent implements ShouldQueue
     ): void {
         $cameraEvent = CameraEvent::find($this->cameraEventId);
         if ($cameraEvent?->status !== 'pending' && $cameraEvent !== null) {
+            if (! $cameraEvent->uses_image_archive && $cameraEvent->camera_id === null) {
+                $snapshotStore->delete($cameraEvent->id);
+            }
+
             return;
         }
         if ($cameraEvent?->uses_image_archive) {
-            app(DeliveryProcessor::class)->process($cameraEvent, $this->cameraId, $maxClient, $notificationMessage);
+            try {
+                app(DeliveryProcessor::class)->process($cameraEvent, $this->cameraId, $maxClient, $notificationMessage);
+            } catch (\RuntimeException $error) {
+                if ($error->getMessage() !== 'delivery_claim_lost' || ! CameraEvent::whereKey($cameraEvent->id)->whereNull('camera_id')->whereIn('status', CameraEvent::TERMINAL_STATUSES)->exists()) {
+                    throw $error;
+                }
+            }
 
             return;
         }
@@ -91,7 +101,7 @@ class ProcessCameraEvent implements ShouldQueue
         MaxNotificationMessage $notificationMessage,
     ): void {
         $camera = Camera::query()
-            ->with(['clients' => fn ($query) => $query->where('clients.is_active', true)])
+            ->with(['clients' => fn ($query) => $query->where('clients.is_active', true)->where('camera_client.after_event_id', '<', $cameraEvent->id)])
             ->whereKey($this->cameraId)
             ->first();
 
@@ -146,18 +156,26 @@ class ProcessCameraEvent implements ShouldQueue
         $i = 0;
 
         foreach ($clients as $client) {
+            if (! Camera::whereKey($camera->id)->where('is_active', true)->whereHas('clients', fn ($q) => $q->where('clients.id', $client->id)->where('clients.is_active', true)->where('clients.max_chat_id', $client->max_chat_id)->where('camera_client.id', $client->getRelation('pivot')->id))->exists()) {
+                $cameraEvent->refresh();
+                if ($cameraEvent->status === 'pending') {
+                    $cameraEvent->update(['status' => 'skipped', 'failure_type' => 'recipient_changed', 'processed_at' => now()]);
+                }
+
+                return;
+            }
             $maxClient->sendImageMessage(
                 $client->max_chat_id,
                 $mediaToken,
                 $notificationText,
             );
 
-            $cameraEvent->update([
-                'recipients_sent' => ++$i,
-            ]);
+            if (! CameraEvent::whereKey($cameraEvent->id)->where('status', 'pending')->update(['recipients_sent' => ++$i])) {
+                return;
+            }
         }
 
-        $cameraEvent->update([
+        CameraEvent::whereKey($cameraEvent->id)->where('status', 'pending')->update([
             'status' => 'completed',
             'failure_type' => null,
             'processed_at' => now(),
